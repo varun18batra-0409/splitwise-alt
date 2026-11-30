@@ -1417,12 +1417,17 @@ if (!hosted) {
   const photos = realPhotos("thai-islands");
   let turn = 0;
   const nextPhoto = () => photos[turn++ % photos.length];
+  // The moments trips ran 14 to 10 days before the run (India's calendar), the "just back" state these screens were approved in. Fixed
+  // dates (10-14 Nov) aged out: Home only tells stories for trips that are on or recently over, so by 30 Nov its story circles had gone.
+  // The moment helpers below still name days "2026-11-10".."2026-11-14": that only picks the Day chip (Day 1..5), whatever the real dates.
+  const istDay = (plus: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(Date.now() + plus * 86_400_000));
+  const momentsStart = istDay(-14);
   // The members join well before Riya leaves (someone who "joined" after the day they left would be dropped as a later joiner).
   const trip = async (name: string, riyaLeft?: Date, place = "Phuket") => {
     const joinedAt = (ms: number) => new Date((riyaLeft ? riyaLeft.getTime() - 3 * 3_600_000 : Date.now()) - ms);
     return db.group.create({
       data: {
-        name, type: "trip", currency: "THB", inviteCode: `shotsmo${tag}${Math.random().toString(36).slice(2, 6)}`, tripStart: "2026-11-10", tripEnd: "2026-11-14", tripPlace: place, tripCountry: "TH",
+        name, type: "trip", currency: "THB", inviteCode: `shotsmo${tag}${Math.random().toString(36).slice(2, 6)}`, tripStart: momentsStart, tripEnd: istDay(-10), tripPlace: place, tripCountry: "TH",
         members: {
           create: [
             { name: "Varu", accountId: varu.id, claimedAt: new Date(), createdAt: joinedAt(5000) },
@@ -1592,7 +1597,7 @@ if (!hosted) {
     const start = ymd(-30);
     await db.group.update({ where: { id: over.id }, data: { tripStart: start, tripEnd: ymd(-26) } });
     for (const m of await db.moment.findMany({ where: { groupId: over.id }, select: { id: true, takenOn: true } }))
-      if (m.takenOn) await db.moment.update({ where: { id: m.id }, data: { takenOn: ymd(-30 + (Number(m.takenOn.slice(8)) - 10)) } });
+      if (m.takenOn) await db.moment.update({ where: { id: m.id }, data: { takenOn: ymd(-30 + Math.round((Date.parse(m.takenOn) - Date.parse(momentsStart)) / 86_400_000)) } });
   }
   // The group where Riya left an hour ago: a few expenses from before she left, so her view has a pass and rows.
   await spend(gone, "Hotel in Koh Samui", 900000, "Nupur", 500);
