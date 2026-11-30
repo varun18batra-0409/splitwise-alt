@@ -189,6 +189,7 @@ export function RecordPaymentForm({
                 {amount || "0"}
               </span>
               <AmountInput
+                id="pay-amount"
                 name="amount"
                 required
                 currency={currency}
@@ -201,7 +202,15 @@ export function RecordPaymentForm({
               />
             </span>
           </div>
-          <p className="mt-2 text-xs text-fg/55">Full or part. You can record the rest later.</p>
+          {/* The amount looks like a big printed number, so say it can be changed. Tapping these words opens the keyboard on it too. */}
+          <label htmlFor="pay-amount" className="mt-2 inline-flex min-h-8 cursor-text items-center gap-1.5 px-2 text-[13px] font-semibold text-fg/80" data-amount-edit-hint>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+            </svg>
+            Tap to edit
+          </label>
+          <p className="mt-1 text-xs text-fg/55">Full or part. You can record the rest later.</p>
         </div>
 
         {/* The tear-off part: a perforation with a bite at each side, then Smart Settle's suggestions. */}
