@@ -134,6 +134,8 @@ export type SquareResult = {
 // max(2 minor units, 1% of the plain amount rounded up). Whole numbers only: 1% of 9,920 is 99.2, so 100.
 export const squareLimit = (plain: number) => Math.max(2, Math.floor((Math.abs(plain) + 99) / 100));
 
+type Touch = { share: boolean; id: string; d: number };
+type Step = { run: () => void; touches: Touch[] };
 type Edge = { t: "e"; u: string; v: string } | { t: "r"; u: string; v: string } | { t: "p+"; p: string } | { t: "p-"; p: string };
 
 // rowLimit: no row may end further than squareLimit(its plain amount) from where plain converting put it, so a settled person's gap
@@ -205,23 +207,37 @@ export function keepSquareAtZero(input: SquareInput, opts: { rowLimit?: boolean 
   // Would this row still be within its limit after moving by `d`? (Always yes when no limit is asked for.)
   const roomS = (id: string, d: number) => !opts.rowLimit || Math.abs(shares[id] + d - plainShare[id]) <= squareLimit(plainShare[id]);
   const roomP = (id: string, d: number) => !opts.rowLimit || Math.abs(payments[id] + d - plainPay[id]) <= squareLimit(plainPay[id]);
-  const usable = (e: Edge): (() => void) | null => {
-    if (e.t === "e") return shares[e.u] >= 2 && roomS(e.u, -1) && roomS(e.v, 1) ? () => { shares[e.u] -= 1; shares[e.v] += 1; } : null;
-    if (e.t === "r") return shares[e.v] >= 2 && roomS(e.v, -1) && roomS(e.u, 1) ? () => { shares[e.v] -= 1; shares[e.u] += 1; } : null;
-    if (e.t === "p+") return payments[e.p] < MAX_MINOR && roomP(e.p, 1) ? () => { payments[e.p] += 1; } : null;
-    return payments[e.p] >= 2 && roomP(e.p, -1) ? () => { payments[e.p] -= 1; } : null;
+  // A step is one unit moved on one or two rows: what it does, and which rows it touches (and by how much).
+  const usable = (e: Edge): Step | null => {
+    if (e.t === "e") return shares[e.u] >= 2 && roomS(e.u, -1) && roomS(e.v, 1) ? { run: () => { shares[e.u] -= 1; shares[e.v] += 1; }, touches: [{ share: true, id: e.u, d: -1 }, { share: true, id: e.v, d: 1 }] } : null;
+    if (e.t === "r") return shares[e.v] >= 2 && roomS(e.v, -1) && roomS(e.u, 1) ? { run: () => { shares[e.v] -= 1; shares[e.u] += 1; }, touches: [{ share: true, id: e.v, d: -1 }, { share: true, id: e.u, d: 1 }] } : null;
+    if (e.t === "p+") return payments[e.p] < MAX_MINOR && roomP(e.p, 1) ? { run: () => { payments[e.p] += 1; }, touches: [{ share: false, id: e.p, d: 1 }] } : null;
+    return payments[e.p] >= 2 && roomP(e.p, -1) ? { run: () => { payments[e.p] -= 1; }, touches: [{ share: false, id: e.p, d: -1 }] } : null;
   };
-  const move = (u: string, v: string): (() => void) | null => {
+  const move = (u: string, v: string): Step | null => {
     for (const e of edges.get(`${u}|${v}`) ?? []) {
       const f = usable(e);
       if (f) return f;
     }
     return null;
   };
+  // The values at which a row's answers to usable() flip. A row at least SAFE units away from all of them (and staying so) gives
+  // the same answer to every question each time round, so the same chain is found again and can be applied in one go.
+  const SAFE = 3;
+  const cutsOf = (share: boolean, id: string): number[] => {
+    const cuts = share ? [2] : [2, MAX_MINOR];
+    if (opts.rowLimit) {
+      const plain = share ? plainShare[id] : plainPay[id];
+      cuts.push(plain - squareLimit(plain), plain + squareLimit(plain));
+    }
+    return cuts;
+  };
 
+  let chains = 0; // a guard against a loop that can't happen: far more than any real group needs
   for (const m of input.members) {
     if (!(m.id in need)) continue;
     while (need[m.id] !== 0) {
+      if (++chains > 1_000_000) return null;
       const up = need[m.id] > 0; // up: m must gain, so a chain runs from m to someone who can give
       // Breadth first. prev[x] = the person before x on the chain.
       const prev = new Map<string, string>([[m.id, ""]]);
@@ -242,17 +258,44 @@ export function keepSquareAtZero(input: SquareInput, opts: { rowLimit?: boolean 
         queue = next;
       }
       if (end === null) return null;
-      // Walk back from the end, doing each move.
+      // Walk back from the end, doing each move once, and note how far each row moved.
+      const touched = new Map<string, Touch>();
       let y = end;
       while (prev.get(y)) {
         const x = prev.get(y)!;
         const f = up ? move(x, y) : move(y, x);
         if (!f) return null;
-        f();
+        f.run();
+        for (const t of f.touches) {
+          const k = `${t.share ? "s" : "p"}:${t.id}`;
+          const was = touched.get(k);
+          touched.set(k, { ...t, d: (was?.d ?? 0) + t.d });
+        }
         y = x;
       }
-      need[m.id] += up ? -1 : 1;
-      if (end in need) need[end] += up ? 1 : -1;
+      // How many times in all (this one included) the very same chain would be found again. Never more than the need still open on
+      // either end, and never so many that a row on the chain would reach a value where its answers change.
+      let times = Math.abs(need[m.id]);
+      if (end in need) times = Math.min(times, Math.abs(need[end]));
+      for (const t of touched.values()) {
+        if (t.d === 0 || times <= 1) continue;
+        const r0 = (t.share ? shares[t.id] : payments[t.id]) - t.d; // where the row stood before this chain
+        for (const c of cutsOf(t.share, t.id)) {
+          if (r0 >= c - SAFE && r0 <= c + SAFE) times = 1;
+          else if (t.d > 0 && r0 < c) times = Math.min(times, Math.floor((c - SAFE - r0) / t.d));
+          else if (t.d < 0 && r0 > c) times = Math.min(times, Math.floor((r0 - c - SAFE) / -t.d));
+        }
+      }
+      times = Math.max(1, times);
+      if (times > 1) {
+        for (const t of touched.values()) {
+          if (t.d === 0) continue;
+          if (t.share) shares[t.id] += (times - 1) * t.d;
+          else payments[t.id] += (times - 1) * t.d;
+        }
+      }
+      need[m.id] += up ? -times : times;
+      if (end in need) need[end] += up ? times : -times;
     }
   }
 
