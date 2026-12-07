@@ -8,6 +8,7 @@ import { eraseExpiredGroups } from "@/lib/purge";
 import { pruneUnknownPlaces } from "@/lib/unknown-places";
 import { cleanOldNotifyLog } from "@/lib/notify-cleanup";
 import { cleanOldKeys } from "@/lib/offline/key-cleanup";
+import { writeJobRun } from "@/lib/job-health";
 import { PART_NAMES, makeStop, finishDailyRun, markDailyStarted, runClaimedParts } from "@/lib/daily-job";
 
 // The daily job (Vercel Cron, 06:00 India time): adds the bills that are due.
@@ -27,14 +28,16 @@ function sameSecret(given: string | null, secret: string) {
 
 // Each part runs on its own: one failing doesn't stop the rest (failures go in the admin's daily check).
 // (Kept inside the request, so one run can never add to another's list.)
-function makePart(failed: string[], deferred: string[], stop: () => boolean) {
+function makePart(failed: string[], deferred: string[], stop: () => boolean, done: string[]) {
   return async function part<T>(name: string, fn: () => Promise<T>): Promise<T | { error: string } | { deferred: true }> {
     if (stop()) {
       deferred.push(name);
       return { deferred: true };
     }
     try {
-      return await fn();
+      const r = await fn();
+      done.push(name);
+      return r;
     } catch (err) {
       console.error(`daily job: ${name} failed`, safeErrorNote(err));
       failed.push(name);
@@ -58,12 +61,15 @@ export async function GET(req: Request) {
   const stop = makeStop();
   const failed: string[] = [];
   const deferred: string[] = [];
-  const part = makePart(failed, deferred, stop);
+  const done: string[] = []; // the parts of this route that got through (the main parts are added below)
+  const part = makePart(failed, deferred, stop, done);
   // Written down first, so the evening can tell a morning that crashed from one that finished.
   await markDailyStarted(now).catch(() => undefined);
   // Bills, reminders, countdowns, budgets, summaries, memories, postcards, photo-file clean-up.
   const main = await runClaimedParts(now, stop, failed);
   deferred.push(...main.deferred);
+  // The main parts that really got through (not failed, not left for the evening).
+  const mainDone = Object.keys(main.results).filter((p) => !failed.includes(p) && !main.deferred.includes(p));
   // Write down what is left (ran out of time, failed, or waiting for the day) for the evening catch-up.
   // If writing the list down failed, the day is NOT marked finished: the evening then runs every part (each claims its work first).
   await finishDailyRun(now, [...main.deferred, ...failed.filter((f) => (PART_NAMES as readonly string[]).includes(f))]);
@@ -115,5 +121,7 @@ export async function GET(req: Request) {
   // The admin's email when something needs a look (failed parts, errors, emails not sent, orphan rows).
   const { sendOpsDigest } = await import("@/lib/ops-digest");
   const check = await sendOpsDigest(now, failed).catch(() => ({ sent: false, reason: "digest failed" }));
+  // Written down last: when each part last got through and whether any failed (read by /api/health/jobs, the watchdog's check).
+  await writeJobRun(db, now, [...mainDone, ...done.filter((p) => !failed.includes(p))], failed, true);
   return Response.json({ ok: true, ...main.results, pulse, speedLogsRemoved, groupsErased, deferred, check });
 }

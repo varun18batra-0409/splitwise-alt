@@ -1,0 +1,36 @@
+# The watchdog: every 6 hours, checks that the daily jobs and the nightly backup really ran. If either did not, this run goes red and
+# GitHub emails the repository owner. Read-only: it only reads a public health address and the list of earlier runs.
+# Uses nothing but the built-in GITHUB_TOKEN (read access to Actions); no other secret.
+name: Watchdog
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: The daily jobs ran (bills added in the last 26 hours, no failed part)
+        run: |
+          # -f: fail on any answer that is not 2xx (the page answers 503 when something is wrong). -L: the bare address redirects to www.
+          curl -fsSL --max-time 30 -H "Cache-Control: no-cache" https://loopinapps.com/api/health/jobs | tee /dev/stderr
+          echo
+      - name: The nightly backup ran (a successful run in the last 26 hours)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/backup.yml/runs?status=success&per_page=1" --jq '.workflow_runs[0].updated_at // empty')
+          if [ -z "$last" ]; then
+            echo "::error title=Backup watchdog::No successful backup run was found."
+            exit 1
+          fi
+          age=$(( ( $(date -u +%s) - $(date -u -d "$last" +%s) ) / 3600 ))
+          echo "Last successful backup: $last (${age} hours ago)"
+          if [ "$age" -ge 26 ]; then
+            echo "::error title=Backup watchdog::The last successful backup is ${age} hours old (more than 26)."
+            exit 1
+          fi

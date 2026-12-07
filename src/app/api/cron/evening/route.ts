@@ -4,6 +4,8 @@ import { allow, clientIp } from "@/lib/rate-limit";
 import { cronRefusedWithoutSecret } from "@/lib/cron-auth";
 import { sendDayPulse } from "@/lib/countdown-db";
 import { safeErrorNote } from "@/lib/scrub";
+import { writeJobRun } from "@/lib/job-health";
+import { db } from "@/lib/db";
 import { logJobFailure, makeStop, runDeferredParts } from "@/lib/daily-job";
 
 // The evening job (Vercel Cron, 21:30 India time): the day-end pulse for trips
@@ -45,6 +47,9 @@ export async function GET(req: Request) {
       await logJobFailure("cron/evening", "evening job: catch-up of the morning parts failed");
       return { results: {}, deferred: ["all"] };
     });
+    // The catch-up ran some parts: write down which got through (and which failed again), so the watchdog sees a morning's failure mended.
+    const ran = Object.keys(catchUp.results);
+    if (ran.length) await writeJobRun(db, now, ran.filter((p) => !failed.includes(p) && !catchUp.deferred.includes(p)), failed, false);
     // Parts that failed again tonight are written to the error log, so the morning email lists them.
     if (failed.length) await logJobFailure("cron/evening", `evening catch-up failed: ${failed.join(", ")}`);
     return Response.json({ ok: true, pulse, moments, catchUp: catchUp.results, deferred: catchUp.deferred, failed });
