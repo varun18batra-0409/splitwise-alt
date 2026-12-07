@@ -22,7 +22,7 @@ import { type StubCover } from "@/components/HomeMoney";
 import { firstName, InfoNote, OUTLINE_PILL, PayView } from "@/components/PayScreens";
 import { BackIcon, iconButtonClass } from "@/components/icons";
 import { Initial, SettleCard, type MenuItem } from "@/components/SettleUp";
-import { BIG_OUTLINE } from "@/lib/settle-ui";
+import { BIG_OUTLINE, BIG_OUTLINE_WRAP } from "@/lib/settle-ui";
 import { directEntryOn } from "@/lib/direct";
 import { filterDirect, type DirectEntry } from "@/lib/direct-db";
 import { PAYMENT_TOO_BIG_SHORT } from "@/lib/payments";
@@ -221,7 +221,7 @@ export default async function SettlePage({ searchParams }: { searchParams: Promi
             ? {
                 kind: "node",
                 node: (
-                  <Link href={`/groups/${biggest.groupId}/remind?from=${biggest.fromId}`} data-remind className={BIG_OUTLINE}>
+                  <Link href={`/groups/${biggest.groupId}/remind?from=${biggest.fromId}`} data-remind className={BIG_OUTLINE_WRAP}>
                     Remind {first}
                   </Link>
                 ),

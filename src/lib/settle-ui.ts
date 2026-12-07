@@ -16,6 +16,9 @@ export function amountSize(text: string): string {
 export const BIG_CREAM = "pop flex h-[52px] w-full min-w-0 items-center justify-center whitespace-nowrap bg-fg px-4 text-[16px] font-semibold text-canvas [--pop-edge:#6e6b63]";
 export const BIG_OUTLINE =
   "flex h-[52px] w-full min-w-0 items-center justify-center whitespace-nowrap rounded-full border border-fg/30 px-4 text-[16px] font-semibold text-fg transition-transform active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100";
+// The same button where the words may need two lines (text at 200%): same look on one line, taller only when it has to be.
+export const BIG_OUTLINE_WRAP =
+  "flex h-auto min-h-[52px] w-full min-w-0 items-center justify-center whitespace-normal break-words rounded-full border border-fg/30 px-4 py-2 text-center text-[16px] font-semibold leading-tight text-fg transition-transform active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100";
 
 // How far a group is: paid back so far out of everything that needed paying back (paid + still left), as a whole percent.
 // "100%" only when nothing is left, "0%" only when nothing is paid: a nearly done group reads 99, a barely started one 1.

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "@/components/Link";
 import { trapFocus } from "@/lib/focus-trap";
-import { amountSize, BIG_CREAM, BIG_OUTLINE, TONE } from "@/lib/settle-ui";
+import { amountSize, BIG_CREAM, BIG_OUTLINE, BIG_OUTLINE_WRAP, TONE } from "@/lib/settle-ui";
 
 // The all-groups Settle up cards (founder's design, 15 Nov): a card per person with a ⋮ menu, "View breakdown" that opens in place, one big
 // button, and a "Record payment" bottom sheet. This file only draws and opens/closes things; the page that owns the data passes in every
@@ -227,9 +227,9 @@ export function SettleCard({
           ) : markReceived ? (
             // Remind and Mark received side by side; on a narrow phone they stack instead of squeezing.
             <div className="flex flex-wrap gap-2.5" data-settle-card-actions>
-              <div className="min-w-[9.5rem] flex-1">{main.node}</div>
-              <div className="min-w-[9.5rem] flex-1">
-                <button type="button" onClick={() => setSheetOpen(true)} className={BIG_OUTLINE} data-mark-received="" aria-label={`Mark received from ${name}`}>
+              <div className="min-w-[min(9.5rem,100%)] max-w-full flex-1">{main.node}</div>
+              <div className="min-w-[min(9.5rem,100%)] max-w-full flex-1">
+                <button type="button" onClick={() => setSheetOpen(true)} className={BIG_OUTLINE_WRAP} data-mark-received="" aria-label={`Mark received from ${name}`}>
                   {markReceived}
                 </button>
               </div>
