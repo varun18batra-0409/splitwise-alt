@@ -12,7 +12,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-      - run: npm audit fix --package-lock-only --ignore-scripts
+      - run: npm audit fix --package-lock-only --ignore-scripts || true
       - run: npm ci --ignore-scripts && npm audit --omit=dev || true
       - run: git diff --stat
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
