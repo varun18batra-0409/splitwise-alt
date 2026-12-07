@@ -145,10 +145,45 @@ async function prepared(name: string, run: () => Promise<void>): Promise<boolean
   }
 }
 
-async function shot(name: string, path: string, prepare?: (p: Page) => Promise<void>, fullPage = true) {
+// A picture of the offline page or a Next error page is a picture of a failure, never of the screen: the run says so and ends with a failure.
+// (Screens that are meant to say "not found", like a gone link, are named so here.)
+const MEANT_TO_BE_GONE = /gone|not-found|404/;
+async function assertRealScreen(p: Page, name: string, marker?: string) {
+  const bad = await p.evaluate(() => {
+    const t = document.body?.innerText ?? "";
+    if (/You[’']re offline/.test(t)) return "the offline page";
+    if (/Application error/.test(t)) return "a Next error page";
+    if (/could not be found/i.test(t)) return "a not-found page";
+    return "";
+  });
+  if (bad && !(bad === "a not-found page" && MEANT_TO_BE_GONE.test(name))) {
+    process.exitCode = 1;
+    throw new Error(`${name}: the page showed ${bad}, not the screen`);
+  }
+  if (marker && !(await p.locator(marker).count())) {
+    process.exitCode = 1;
+    throw new Error(`${name}: the screen's marker ${marker} is not on the page`);
+  }
+}
+// The postcard editor's tool row must sit above the pinned Flip / Next bar once it is scrolled into view (nothing slides underneath).
+async function assertToolRowClear(p: Page, name: string) {
+  await p.locator("[data-tool-row]").first().scrollIntoViewIfNeeded();
+  const r = await p.evaluate(() => {
+    const row = document.querySelector("[data-tool-row]")?.getBoundingClientRect();
+    const foot = document.querySelector("[data-composer-actions]")?.getBoundingClientRect();
+    return row && foot ? { rowBottom: row.bottom, footTop: foot.top } : null;
+  });
+  if (!r || r.rowBottom > r.footTop + 0.5) {
+    process.exitCode = 1;
+    throw new Error(`${name}: the tool row sits under Flip and Next`);
+  }
+}
+
+async function shot(name: string, path: string, prepare?: (p: Page) => Promise<void>, fullPage = true, marker?: string) {
   try {
     await gotoQuiet(page, base + path, hosted);
     await page.waitForTimeout(900); // let the bar animation finish
+    await assertRealScreen(page, name, marker);
     if (prepare && !(await prepared(name, () => prepare(page)))) return;
     await fullShot(page, `${out}/${name}.png`, fullPage);
     console.log("✓", name);
@@ -452,7 +487,19 @@ if (!desktop && !hosted) {
     await p.evaluate(() => window.scrollBy(0, -16));
   };
   await shot("LN-settle-normal", "/settle", async (p) => { await noNav(p); await longNames(p); await toCard(p); await p.waitForTimeout(300); }, false);
-  await shot("LN-settle-200", "/settle", async (p) => { await noNav(p); await longNames(p); await big(p); await toCard(p); await p.waitForTimeout(300); }, false);
+  await shot("LN-settle-200", "/settle", async (p) => { await noNav(p); await longNames(p); await big(p); await toCard(p); await p.waitForTimeout(300);
+    // Every button on the card stays inside the card at 200% text (nothing pushed past its edge).
+    const spill = await p.evaluate(() => {
+      const card = document.querySelector("[data-settle-card]")?.getBoundingClientRect();
+      if (!card) return "no card";
+      for (const el of Array.from(document.querySelectorAll("[data-settle-card] [data-settle-card-actions] > *"))) {
+        const r = el.getBoundingClientRect();
+        if (r.left < card.left - 0.5 || r.right > card.right + 0.5) return "a button sits outside the card";
+      }
+      return "";
+    });
+    if (spill) { process.exitCode = 1; throw new Error(`LN-settle-200: ${spill}`); }
+  }, false);
   const db = patient((await import("../src/lib/db")).db);
   const acct = await db.account.create({ data: { email: `shots-ln-${Date.now()}@uat.loopin.test`, name: "Varun" } });
   await context.addCookies([{ name: SESSION_COOKIE, value: await encodeSession({ m: demo.memberships, a: acct.id, v: 0 }), url: base }]);
@@ -1133,6 +1180,7 @@ if (!hosted) {
         await p.getByRole("tab", { name: "Note" }).click();
         await p.getByRole("textbox", { name: "Your message" }).fill(`${note} Same time next year?`);
         await p.waitForTimeout(1300);
+        await assertToolRowClear(p, "n320x640-postcard-note");
       }, false);
       await page.setViewportSize(screen);
     }
@@ -1323,6 +1371,7 @@ if (!hosted) {
           await p.getByRole("textbox", { name: "Your message" }).fill(msg);
           await p.getByRole("textbox", { name: "Your message" }).focus();
           await p.waitForTimeout(900);
+          if (w === 320) await assertToolRowClear(p, "b11e-s1-card-message-320");
         }, false);
         // s2: labelled wax seal rows, and the coffee ring in the empty corner
         await shot(`b11e-s2-wax-seal-${w}`, edw, async (p) => {
@@ -1778,8 +1827,10 @@ if (!hosted) {
     await gshots(varu, [
       { name: "S1-people-settling-only", path: settlePeople, prepare: openRiya, widths: [390, 320], strict: true },
       {
-        name: "S2-moved-back-in-confirm",
+        // The picture is People after the question was dismissed (nothing changed); the words asked are checked against the app's own text.
+        name: "S2-moved-back-in-after-cancel",
         path: settlePeople,
+        strict: true,
         prepare: async (p) => {
           await openRiya(p);
           let said = "";
@@ -1789,8 +1840,36 @@ if (!hosted) {
           });
           await p.locator("[data-moved-back-in] button").first().click();
           await p.waitForTimeout(400);
-          writeFileSync(`${out}/S2-moved-back-in-confirm.txt`, `${said}\n`);
+          writeFileSync(`${out}/S2-moved-back-in-confirm-words.txt`, `${said}\n`);
           console.log("  confirm question:", said);
+          const { confirmMovedBack } = await import("../src/lib/settling");
+          if (said !== confirmMovedBack("Riya")) throw new Error(`the confirm question was "${said}", not the app's own words`);
+        },
+      },
+    ]);
+    // The same People page seen by someone who is settling up only too: a flat where Nupur and Riya are both settling (Varu is the only full
+    // member). Riya sees Nupur tagged, and is NOT offered "moved back in" for her (only a full member can mark that).
+    const twoFlat = await flatOf("Flat 402 (two settling)", false);
+    const twoId = (n: string) => twoFlat.members.find((m) => m.name === n)!.id;
+    for (const who of ["Nupur", "Riya"]) {
+      await moveOutLine(twoFlat.id, twoId(who), twoId("Varu"));
+      await db.groupEvent.create({
+        data: {
+          groupId: twoFlat.id, actorId: twoId("Varu"), kind: "member_rejoined", touches: twoId(who),
+          text: `brought ${who} back into Flat 402 (two settling) until the money is sorted`,
+          undo: JSON.stringify({ type: "member_set", memberId: twoId(who), data: { leftAt: lastDay.toISOString() }, settling: true }),
+        },
+      });
+    }
+    await gshots(riya, [
+      {
+        name: "S1b-people-as-settling-viewer",
+        path: `/groups/${twoFlat.id}/people`,
+        strict: true,
+        prepare: async (p) => {
+          await p.locator("[data-settling-only]").first().waitFor({ timeout: 10_000 });
+          await p.locator("summary", { has: p.locator("[data-settling-only]") }).first().click();
+          if (await p.locator("[data-moved-back-in]").count()) throw new Error("a settling person was offered the moved-back-in button");
         },
       },
     ]);
@@ -1966,7 +2045,18 @@ try {
 await shot("85b-invite-card", `${g}/invite`, undefined, false);
 await context.clearCookies();
 await shot("16-join", `/join/${demo.trip.invite}`);
-await shot("16b-join-preview", `/join/${demo.trip.invite}/card`, undefined, false);
+// The share picture is fetched as a picture (never opened as a page, where the offline page could stand in): it must answer 200, as a PNG, with bytes.
+try {
+  const res = await page.request.get(`${base}/join/${demo.trip.invite}/card`);
+  const bytes = await res.body();
+  const type = res.headers()["content-type"] ?? "";
+  if (res.status() !== 200 || !type.startsWith("image/png") || bytes.length === 0) throw new Error(`status ${res.status()}, ${type || "no content-type"}, ${bytes.length} bytes`);
+  writeFileSync(`${out}/16b-join-preview.png`, bytes);
+  console.log("✓ 16b-join-preview");
+} catch (e) {
+  console.log("✗ 16b-join-preview (STRICT: not saved)", String(e).split("\n")[0]);
+  process.exitCode = 1;
+}
 if (payPath.startsWith("/p/")) {
   await shot("126-paid-link", payPath);
   await shot("127-paid-link-gone", "/p/AAAAAAAAAAAAAAAAAAAAAA", undefined, false);
