@@ -112,7 +112,10 @@ export function shortDay(d: Date): string {
 }
 export const settlingTag = (s: Settling) => `Settling up only · moved out ${shortDay(s.leftAt)}`;
 export const squareAgainText = (who: string, s: Settling) => `is square again, so ${who} is moved out again (last day ${shortDay(s.leftAt)})`;
-export const confirmMovedBack = (who: string) => `${who} has moved back in? From today, ${who} shares bills again.`;
+// The confirm question and the button on People. True to moveBackInFor: it sets their moving-in date to today (bills are shared again from
+// today) and writes nothing to the ledger, so what they already owe stays exactly as it is.
+export const confirmMovedBack = (who: string) => `Mark ${who} as moved back in from today? ${who} shares new bills again from today. What ${who} already owes stays as it is.`;
+export const movedBackButton = (who: string) => `Mark ${who} as moved back in`;
 export const SETTLING_SELF_MOVED_BACK = "Someone else in the flat needs to mark that you’ve moved back in.";
 export const settlingNoManualMoveOut = (who: string) => `${who} is settling up after moving out, and is moved out again as soon as they’re square.`;
 
@@ -137,4 +140,53 @@ export function waitingHeading(sides: (undefined | "from" | "to")[]): string {
   if (sides.every((s) => s === "to")) return one ? "Can you take this on?" : "Can you take these on?";
   if (sides.some((s) => s)) return "Waiting for you";
   return `Did you get ${one ? "this" : "these"}?`;
+}
+
+// "C", "C and D", "C, D and E".
+export function joinNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+// The words on a covering payment's card (Settle). They say what the ledger says, in order: who moved out, who they were owed by or owed,
+// that Loopin already recorded the payment (so it counts), and that Loopin moves no money. `settlers` = the people still settling up on
+// the other side (empty if none can be named any more: then it says "someone still settling up" / "they").
+// Pieces, so the screen can set the leaver's name and the amounts in their usual styles; coverText() joins them into plain words.
+export type CoverSeg = { t: string; k?: "name" | "amount" };
+export const coverText = (segs: CoverSeg[]) => segs.map((x) => x.t).join("");
+const nm = (t: string): CoverSeg => ({ t, k: "name" });
+const am = (t: string): CoverSeg => ({ t, k: "amount" });
+// "from": the leaver is owed; Loopin recorded the viewer paying the leaver.
+//   "A moved out. C still owed A ₹6,200, so Loopin recorded you paying A ₹6,200 for C. It already counts: C now owes you ₹6,200. Loopin doesn’t move money, so pay A yourself."
+export function coverFromSegs(o: { leaver: string; settlers: string[]; amount: string }): CoverSeg[] {
+  const named = o.settlers.length > 0;
+  const who = named ? joinNames(o.settlers) : "Someone still settling up";
+  const ref = named ? joinNames(o.settlers) : "them";
+  const subj = named ? joinNames(o.settlers) : "they";
+  const verb = !named || o.settlers.length > 1 ? "owe" : "owes";
+  return [
+    nm(o.leaver), { t: ` moved out. ${who} still owed ` }, nm(o.leaver), { t: " " }, am(o.amount),
+    { t: ", so Loopin recorded you paying " }, nm(o.leaver), { t: " " }, am(o.amount), { t: ` for ${ref}. It already counts: ${subj} now ${verb} you ` }, am(o.amount),
+    { t: ". Loopin doesn’t move money, so pay " }, nm(o.leaver), { t: " yourself." },
+  ];
+}
+// "to": the leaver owed someone settling up; Loopin recorded the leaver paying the viewer, who takes it on.
+//   "A moved out. A still owed C ₹6,200, so Loopin recorded A paying you ₹6,200 for C. It already counts: you now owe C ₹6,200. Loopin doesn’t move money, so A has to pay you themselves."
+export function coverToSegs(o: { leaver: string; settlers: string[]; amount: string }): CoverSeg[] {
+  const who = o.settlers.length ? joinNames(o.settlers) : "someone still settling up";
+  const ref = o.settlers.length ? joinNames(o.settlers) : "them";
+  return [
+    nm(o.leaver), { t: " moved out. " }, nm(o.leaver), { t: ` still owed ${who} ` }, am(o.amount),
+    { t: ", so Loopin recorded " }, nm(o.leaver), { t: " paying you " }, am(o.amount), { t: ` for ${ref}. It already counts: you now owe ${ref} ` }, am(o.amount),
+    { t: ". Loopin doesn’t move money, so " }, nm(o.leaver), { t: " has to pay you themselves." },
+  ];
+}
+// The screen-reader names of the two cards.
+export const coverFromSr = (o: { leaver: string; settlers: string[]; amount: string }) => `You pay ${o.leaver} ${o.amount} to cover what ${o.settlers.length ? joinNames(o.settlers) : "someone still settling up"} owed`;
+export const coverToSr = (o: { leaver: string; settlers: string[]; amount: string }) => `${o.leaver} pays you ${o.amount} for what they owed ${o.settlers.length ? joinNames(o.settlers) : "someone still settling up"}`;
+
+// The move-out page, above the main button: what pressing it records. null when there are no payments (the line is not shown).
+export function movePaymentsLine(amounts: number[], money: (n: number) => string): string | null {
+  if (!amounts.length) return null;
+  return `This records ${amounts.length} ${amounts.length === 1 ? "payment" : "payments"} as paid: ${money(amounts.reduce((x, y) => x + y, 0))}. Loopin doesn’t move money.`;
 }

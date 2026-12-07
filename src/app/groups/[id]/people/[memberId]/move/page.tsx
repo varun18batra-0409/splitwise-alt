@@ -18,7 +18,7 @@ import { DateField } from "@/components/DateField";
 import { readNotes } from "@/lib/flash";
 import { pickAdmin } from "@/lib/group-admin";
 import { SelectField } from "@/components/SelectField";
-import { COVER_PICK_LABEL } from "@/lib/settling";
+import { COVER_PICK_LABEL, movePaymentsLine } from "@/lib/settling";
 
 const monthLabel = (period: string) => new Date(`${period}-15T12:00:00Z`).toLocaleDateString("en-IN", { month: "short", timeZone: "UTC" });
 
@@ -297,6 +297,19 @@ export default async function MoveOutPage({
           </section>
 
           <div>
+            {/* What the button records, in the same small style as the line under it. It follows the "Add it now" tick like the list above. */}
+            {p.daily.length > 0 && p.paymentsWithDaily !== p.payments ? (
+              <>
+                {movePaymentsLine(p.paymentsWithDaily.map((t) => t.amount), money) && (
+                  <p className="mb-3 hidden text-center text-xs leading-relaxed text-gray-500 group-has-[input[name=addDaily]:checked]/mv:block">{movePaymentsLine(p.paymentsWithDaily.map((t) => t.amount), money)}</p>
+                )}
+                {movePaymentsLine(p.payments.map((t) => t.amount), money) && (
+                  <p className="mb-3 text-center text-xs leading-relaxed text-gray-500 group-has-[input[name=addDaily]:checked]/mv:hidden">{movePaymentsLine(p.payments.map((t) => t.amount), money)}</p>
+                )}
+              </>
+            ) : (
+              movePaymentsLine(p.payments.map((t) => t.amount), money) && <p className="mb-3 text-center text-xs leading-relaxed text-gray-500">{movePaymentsLine(p.payments.map((t) => t.amount), money)}</p>
+            )}
             <MoveOutButton
               className={primaryButtonClass}
               plain={moveOutConfirm({ leaverName: name(leaver.id), payments: p.payments.map((t) => ({ ...t, waits: p.waits.includes(waitKey(t)), cover: t.cover })), nameOf: Name, money, handovers })}

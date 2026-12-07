@@ -9,7 +9,7 @@ import { claimKey, fingerprintOf, isDuplicateKey, keyState, STALE_KEY_ERROR } fr
 import { niceDate } from "../format";
 import { createPayment, PaymentTooBig } from "../payments";
 import { moveOutAgainIfSquare, requireNotSettling, SettlingStopped, settlingIn, settlingSelfRefusal, writeQueuedLines } from "../settling-db";
-import { coverLine, SETTLING_SELF, SETTLING_SELF_MOVED_BACK, settlingNoManualMoveOut, shortDay, withSettlingLeft } from "../settling";
+import { coverLine, joinNames, SETTLING_SELF, SETTLING_SELF_MOVED_BACK, settlingNoManualMoveOut, shortDay, withSettlingLeft } from "../settling";
 import { addMonths, daysInMonth } from "./month";
 import { DEFAULT_TIME_ZONE, dayKey } from "../dates";
 import { addPrepaid, dailyPrecharge, depositRefunds, leaverPayments, parsePrepaid, proRataShares, removePrepaid, type DailyPrecharge } from "./moving";
@@ -690,8 +690,8 @@ export async function moveOut(
   // The flatmate asked to cover a person who is still settling up is told, and answers on the Settle screen (their "Can you cover this?" or, when the leaver owes, "Can you take this on?").
   if (p.cover?.asks) {
     const body = p.cover.leaverOwed
-      ? `${leaver.name} moved out. You’re asked to cover ${money(p.cover.amount)} that someone still settling up owes. Open Settle to say yes or no.`
-      : `${leaver.name} moved out and owed someone still settling up ${money(p.cover.amount)}. You’re asked to take it on: they pay you now, and you then owe them. Open Settle to say yes or no.`;
+      ? `${leaver.name} moved out. You’re asked to cover ${money(p.cover.amount)} that ${p.cover.settling.length ? joinNames(p.cover.settling) : "someone still settling up"} owed. Open Settle to say yes or no.`
+      : `${leaver.name} moved out and owed ${p.cover.settling.length ? joinNames(p.cover.settling) : "someone still settling up"} ${money(p.cover.amount)}. You’re asked to take it on: ${leaver.name} pays you now, and you then owe ${p.cover.settling.length ? joinNames(p.cover.settling) : "them"}. Open Settle to say yes or no.`;
     pushToReceiver(p.cover.coverId, { title: `💬 ${flat.name}`, body, url: `/groups/${groupId}/settle`, tag: `cover-${eventId}` }, "payments.claimed", actorId);
   }
   return { ok: true, payments: p.payments, eventId };

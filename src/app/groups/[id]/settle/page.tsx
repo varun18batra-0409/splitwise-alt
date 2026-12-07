@@ -1,5 +1,6 @@
 import { compactName } from "@/lib/format";
-import { waitingHeading } from "@/lib/settling";
+import { coverFromSegs, coverFromSr, coverToSegs, coverToSr, waitingHeading, type CoverSeg } from "@/lib/settling";
+import { coverSettlerNames } from "@/lib/cover-words";
 import { neutralGameText } from "@/lib/game-words";
 import { bounceIfDirect } from "@/lib/direct-db";
 import { Confetti } from "@/components/Confetti";
@@ -117,6 +118,18 @@ export default async function GroupSettle({
   const passFieldsHere = expenseCount > 0 ? [{ key: "items" as const, label: "Expenses", value: String(expenseCount) }] : [];
   const settleHref = `/groups/${group.id}/settle`;
   const confirmCount = waiting.length;
+  // The people still settling up behind a covering payment, named on its card (empty = "someone still settling up").
+  const settlersOf = {
+    from: waiting.some((w) => w.coverSide === "from") ? await coverSettlerNames(db, group.id, "from") : [],
+    to: waiting.some((w) => w.coverSide === "to") ? await coverSettlerNames(db, group.id, "to") : [],
+  };
+  // The pieces of a covering card's sentence: the leaver's name and the amounts keep the styles the card always had.
+  const coverParagraph = (segs: CoverSeg[], amountClass: string) =>
+    segs.map((x, i) =>
+      x.k === "name" ? <strong key={i} className="font-semibold">{x.t}</strong>
+      : x.k === "amount" ? <strong key={i} className={`font-display text-[19px] font-medium tabular-nums ${amountClass}`}>{x.t}</strong>
+      : x.t,
+    );
   const mineList = ordered.filter((t) => t.from === myId || t.to === myId);
   const othersList = ordered.filter((t) => t.from !== myId && t.to !== myId);
 
@@ -263,12 +276,10 @@ export default async function GroupSettle({
                 to={p.to.name}
                 mark={mark}
                 tone="plain"
-                sr={`You pay ${p.to.name} ${money(p.amount)} to cover what someone still settling up owes`}
+                sr={coverFromSr({ leaver: p.to.name, settlers: settlersOf.from, amount: money(p.amount) })}
                 showSr={false}
               >
-                <p className="mt-2.5 text-[15px] leading-snug">
-                  <strong className="font-semibold">{p.to.name}</strong> moved out, and someone still settling up owes them <strong className="font-display text-[19px] font-medium tabular-nums text-owe">{money(p.amount)}</strong>. You cover it now, and they then owe you.
-                </p>
+                <p className="mt-2.5 text-[15px] leading-snug">{coverParagraph(coverFromSegs({ leaver: p.to.name, settlers: settlersOf.from, amount: money(p.amount) }), "text-owe")}</p>
                 <div className="mt-auto pt-3">
                   <form action={confirmPaymentAction}>
                     <input type="hidden" name="paymentId" value={p.id} />
@@ -295,12 +306,10 @@ export default async function GroupSettle({
                 to="You"
                 mark={mark}
                 tone="plain"
-                sr={`${p.from.name} pays you ${money(p.amount)} for what they owed someone still settling up`}
+                sr={coverToSr({ leaver: p.from.name, settlers: settlersOf.to, amount: money(p.amount) })}
                 showSr={false}
               >
-                <p className="mt-2.5 text-[15px] leading-snug">
-                  <strong className="font-semibold">{p.from.name}</strong> moved out and owed someone still settling up <strong className="font-display text-[19px] font-medium tabular-nums text-owed">{money(p.amount)}</strong>. {p.from.name} pays you now, and you then owe them.
-                </p>
+                <p className="mt-2.5 text-[15px] leading-snug">{coverParagraph(coverToSegs({ leaver: p.from.name, settlers: settlersOf.to, amount: money(p.amount) }), "text-owed")}</p>
                 <div className="mt-auto pt-3">
                   <form action={confirmPaymentAction}>
                     <input type="hidden" name="paymentId" value={p.id} />

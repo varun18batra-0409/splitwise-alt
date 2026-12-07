@@ -241,7 +241,7 @@ describe("the words", () => {
     expect(SETTLING_SELF).toBe("You moved out, so you can only settle up here.");
     expect(settlingNamed("C")).toBe("C moved out and is only settling up, so they can’t be in new expenses. If C has moved back in, mark that on People first.");
     expect(squareAgainText("C", s)).toBe("is square again, so C is moved out again (last day 10 Nov)");
-    expect(confirmMovedBack("C")).toBe("C has moved back in? From today, C shares bills again.");
+    expect(confirmMovedBack("C")).toBe("Mark C as moved back in from today? C shares new bills again from today. What C already owes stays as it is.");
     expect(SETTLING_SELF_MOVED_BACK).toBe("Someone else in the flat needs to mark that you’ve moved back in.");
     expect(settlingNoManualMoveOut("C")).toBe("C is settling up after moving out, and is moved out again as soon as they’re square.");
   });

@@ -2,7 +2,7 @@ import { neutralGameText } from "@/lib/game-words";
 import { bounceIfDirect } from "@/lib/direct-db";
 import { movedBackIn, setMoveIn } from "@/app/bill-actions";
 import { settlingHeld, settlingIn } from "@/lib/settling-db";
-import { confirmMovedBack, settlingTag } from "@/lib/settling";
+import { confirmMovedBack, movedBackButton, settlingTag } from "@/lib/settling";
 import { PassportIcon, PeoplePassportsIcon } from "@/components/DrawnIcons";
 import { payerIds } from "@/lib/payers";
 import type { ReactNode } from "react";
@@ -258,7 +258,7 @@ export default async function PeoplePage({
               <form action={movedBackIn} className="flex flex-wrap items-center gap-2 text-sm" data-moved-back-in>
                 {hidden}
                 <ConfirmButton message={confirmMovedBack(m.name)} className={small}>
-                  {m.name} has moved back in
+                  {movedBackButton(m.name)}
                 </ConfirmButton>
               </form>
             )}
