@@ -38,7 +38,7 @@ async function fullShot(p: Page, path: string, fullPage: boolean) {
   }
 }
 async function fullShotParts(p: Page, path: string) {
-  const { w, h, dpr } = await p.evaluate(() => ({ w: Math.max(document.documentElement.scrollWidth, window.innerWidth), h: document.documentElement.scrollHeight, dpr: window.devicePixelRatio || 1 }));
+  const { w, h, dpr } = await within(path, p.evaluate(() => ({ w: Math.max(document.documentElement.scrollWidth, window.innerWidth), h: document.documentElement.scrollHeight, dpr: window.devicePixelRatio || 1 })));
   const slice = Math.floor(MAX_SHOT_PX / dpr);
   if (h <= slice) await p.screenshot({ path, fullPage: true });
   else
@@ -149,14 +149,24 @@ async function prepared(name: string, run: () => Promise<void>): Promise<boolean
 // (Screens that are meant to say "not found", like a gone link, are named so here.)
 const MEANT_TO_BE_GONE = /gone|not-found|404/;
 // A sign-in or private-page landing is also not the screen, unless the shot asked for that page (or says `allowAuth`).
+// A page that stops answering (7 Dec: the iPhone engine sat for 2 hours on one screen) fails that screen with a message instead of
+// holding up the whole run.
+async function within<T>(what: string, run: Promise<T>, ms = 20_000): Promise<T> {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([run, new Promise<never>((_, no) => { t = setTimeout(() => no(new Error(`${what}: the page stopped answering for ${ms / 1000}s`)), ms); })]);
+  } finally {
+    clearTimeout(t);
+  }
+}
 async function assertRealScreen(p: Page, name: string, marker?: string, o: { path?: string; allowAuth?: boolean } = {}) {
-  const bad = await p.evaluate(() => {
+  const bad = await within(name, p.evaluate(() => {
     const t = document.body?.innerText ?? "";
     if (/You[’']re offline/.test(t)) return "the offline page";
     if (/Application error/.test(t)) return "a Next error page";
     if (/could not be found/i.test(t)) return "a not-found page";
     return "";
-  });
+  }));
   if (bad && !(bad === "a not-found page" && MEANT_TO_BE_GONE.test(name))) {
     process.exitCode = 1;
     throw new Error(`${name}: the page showed ${bad}, not the screen`);

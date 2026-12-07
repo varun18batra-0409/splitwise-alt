@@ -110,6 +110,7 @@ jobs:
           set -o pipefail
           npx tsx scripts/seed-demo.ts 2>&1 | tee seed.log || { echo "::error title=Seed failed::$(tail -40 seed.log | sed -e 's/%/%25/g' | tr '\n' '\r' | sed -e 's/\r/%0A/g')"; exit 1; }
       - name: Screenshots
+        timeout-minutes: 50 # about 25 min normally; a page that hangs ends the step instead of the whole job (7 Dec)
         run: |
           set -o pipefail
           (npm run start > server.log 2>&1 &)
@@ -127,6 +128,7 @@ jobs:
       - name: Screenshots on iPhone (Safari's engine)
         id: shots_ios
         continue-on-error: true
+        timeout-minutes: 45 # about 19 min normally (7 Dec: one sat for 2 hours)
         run: |
           SHOT_ENGINE=webkit npx tsx scripts/screenshots.ts 2>&1 | tee shots-ios.log
           # The script's own exit code (not tee's): a crash partway can print no "✗" line, so it must fail the step by itself.
@@ -137,6 +139,7 @@ jobs:
       - name: Screenshots on a desktop (1440×900)
         id: shots_desktop
         continue-on-error: true
+        timeout-minutes: 40 # about 17 min normally
         run: |
           SHOT_ENGINE=desktop npx tsx scripts/screenshots.ts 2>&1 | tee shots-desktop.log
           # The script's own exit code (not tee's): a crash partway can print no "✗" line, so it must fail the step by itself.
