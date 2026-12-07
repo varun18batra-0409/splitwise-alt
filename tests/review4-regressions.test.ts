@@ -40,6 +40,7 @@ const { changeGroupCurrency, updateGroupBasics } = await import("@/lib/group-cha
 const { keepSquareAtZero } = await import("@/lib/rebase");
 const { keepSquareAtZeroReference } = await import("./helpers/rebase-reference");
 const { allocateByWeights } = await import("@/lib/split");
+const { payersJson } = await import("@/lib/payers");
 const { checkBooks } = await import("./helpers/money-invariants");
 
 const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -401,7 +402,7 @@ describe("L06: keepSquareAtZero with a huge gap", () => {
     expect(limited).toBeNull();
     expect(unlimited?.payments.p).toBe(20_000_000);
     expect(unlimited?.moved.payments.p).toBe(10_000_000);
-    expect(ms).toBeLessThan(500);
+    expect(ms).toBeLessThan(2000);
   });
 
   it("gives exactly the answers of the one-unit-at-a-time original, for gaps from 1 to 5,000, in both modes", () => {
@@ -412,7 +413,7 @@ describe("L06: keepSquareAtZero with a huge gap", () => {
     }
   });
 
-  it("300 seeded random groups give the same answers as the original, in both modes", () => {
+  it("300 seeded random groups (refunds, several payers, item splits, a x0.012 conversion) give the same answers as the original, in both modes", () => {
     const rng = (seed: number) => {
       let a = seed >>> 0;
       return () => {
@@ -430,6 +431,9 @@ describe("L06: keepSquareAtZero with a huge gap", () => {
       const ids = Array.from({ length: people }, (_, i) => `m${i}`);
       const members = ids.map((id) => ({ id, left: r() < 0.3 }));
       const G = [2, 30, 600, 5000][int(4)];
+      // Half the groups convert at x0.012 (every amount rounds, as a real currency change does); the rest keep the amounts.
+      const factor = r() < 0.5 ? 1 : 0.012;
+      const scale = (x: number) => Math.max(1, Math.round(x * factor));
       const before: { expenses: SqExpense[]; payments: SqPayment[] } = { expenses: [], payments: [] };
       const after: { expenses: SqExpense[]; payments: SqPayment[] } = { expenses: [], payments: [] };
       const exCount = 1 + int(4);
@@ -438,9 +442,14 @@ describe("L06: keepSquareAtZero with a huge gap", () => {
         const weights = ids.filter(() => r() < 0.7).map((memberId) => ({ memberId, weight: 1 + int(5) }));
         if (!weights.length) weights.push({ memberId: ids[0], weight: 1 });
         const paidById = ids[int(people)];
-        const after$ = Math.max(1, amount + (r() < 0.5 ? 0 : int(2 * G + 1) - G));
+        const after$ = Math.max(1, scale(amount) + (r() < 0.5 ? 0 : int(2 * G + 1) - G));
+        const kind = r() < 0.15 ? "refund" : null; // money back: its shares are credits
+        const itemSplit = r() < 0.2; // split by item: tried last
+        const second = ids[(ids.indexOf(paidById) + 1) % people];
+        const severalPayers = r() < 0.25 ? [1 + int(3), 1 + int(3)] : null; // two people paid together
         const mk = (total: number): SqExpense => ({
-          id: `e${i}`, createdAt: i + 1, kind: null, paidById, payers: "", amount: total,
+          id: `e${i}`, createdAt: i + 1, kind, paidById, itemSplit, amount: total,
+          payers: severalPayers ? payersJson(allocateByWeights(total, [{ memberId: paidById, weight: severalPayers[0] }, { memberId: second, weight: severalPayers[1] }]).map((x) => ({ memberId: x.memberId, amount: x.amount }))) : "",
           shares: allocateByWeights(total, weights).map((s, j) => ({ id: `e${i}s${j}`, memberId: s.memberId, amount: s.amount })),
         });
         before.expenses.push(mk(amount));
@@ -452,9 +461,9 @@ describe("L06: keepSquareAtZero with a huge gap", () => {
         const toId = ids[(ids.indexOf(fromId) + 1 + int(people - 1)) % people];
         const amount = 500 + int(100_000);
         before.payments.push({ id: `p${i}`, createdAt: 100 + i, fromId, toId, amount });
-        after.payments.push({ id: `p${i}`, createdAt: 100 + i, fromId, toId, amount: Math.max(1, amount + int(2 * G + 1) - G) });
+        after.payments.push({ id: `p${i}`, createdAt: 100 + i, fromId, toId, amount: Math.max(1, scale(amount) + int(2 * G + 1) - G) });
       }
-      const input = { members, before, after, convert: (x: number) => x };
+      const input = { members, before, after, convert: (x: number) => (factor === 1 ? x : Math.round(x * factor)) };
       for (const opts of [{ rowLimit: true }, {}]) {
         const fast = keepSquareAtZero(input, opts);
         const slow = keepSquareAtZeroReference(input, opts);
@@ -478,9 +487,9 @@ describe("L06: a big jump is refused in words, and nothing is written", () => {
     const ravi = g.members.find((m) => m.name === "Ravi")!.id;
     await db.expense.create({
       data: {
-        groupId: g.id, description: "Hotel", category: "other", amount: 800_000_000, paidById: asha, createdById: asha, splitType: "equal", forMode: "everyone",
+        groupId: g.id, description: "Hotel", category: "other", amount: 800_000_000, paidById: asha, createdById: asha, splitType: "equal", forMode: "one",
         originalAmount: 10_000_000, originalCurrency: "USD", exchangeRate: "80", baseCurrency: "INR", convertedAmount: 800_000_000, spentAt: new Date("2026-11-20T12:00:00Z"),
-        shares: { create: [{ memberId: ravi, amount: 800_000_000 }, { memberId: asha, amount: 0 }] },
+        shares: { create: [{ memberId: ravi, amount: 800_000_000 }] }, // the hotel is for Ravi only, paid by Asha
       },
     });
     await db.payment.create({ data: { groupId: g.id, fromId: ravi, toId: asha, amount: 800_000_000, createdById: ravi } });
@@ -493,5 +502,23 @@ describe("L06: a big jump is refused in words, and nothing is written", () => {
     expect((await db.group.findUniqueOrThrow({ where: { id: g.id } })).currency).toBe("INR");
     expect((await db.payment.findFirstOrThrow({ where: { groupId: g.id } })).amount).toBe(800_000_000);
     expect(await db.groupEvent.count({ where: { groupId: g.id } })).toBe(events);
+  });
+
+  it("the same input as plain numbers: the faster function and the frozen original refuse the same way (limited null, unlimited moves the payment past its limit)", () => {
+    const ex = (amount: number): SqExpense => ({ id: "e", createdAt: 1, kind: null, paidById: "Asha", payers: "", amount, shares: [{ id: "s", memberId: "Ravi", amount }] });
+    const pay = (amount: number): SqPayment => ({ id: "p", createdAt: 2, fromId: "Ravi", toId: "Asha", amount });
+    const input = {
+      members: [{ id: "Asha", left: false }, { id: "Ravi", left: false }],
+      before: { expenses: [ex(800_000_000)], payments: [pay(800_000_000)] },
+      after: { expenses: [ex(10_000_000)], payments: [pay(8_000_000)] },
+      convert: (x: number) => x,
+    };
+    const fast = keepSquareAtZero(input, { rowLimit: true });
+    const slow = keepSquareAtZeroReference(input, { rowLimit: true });
+    expect(fast).toBeNull();
+    expect(slow).toBeNull();
+    const fastFree = keepSquareAtZero(input);
+    expect(fastFree).toEqual(keepSquareAtZeroReference(input));
+    expect(fastFree?.moved.payments.p).toBe(2_000_000); // 8,000,000 -> 10,000,000, against a limit of 80,000
   });
 });

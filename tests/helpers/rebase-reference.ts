@@ -1,6 +1,6 @@
 import { netBalances } from "@/lib/balances";
 import { MAX_MINOR } from "@/lib/money";
-import { squareLimit, type SquareInput, type SquareResult } from "@/lib/rebase";
+import { squareLimit, type SquareExpense, type SquareInput, type SquareResult } from "@/lib/rebase";
 
 // A FROZEN copy of keepSquareAtZero as it was at 5d991235 (one unit at a time). Do not edit: tests/review4-regressions.test.ts
 // proves the faster version gives exactly the same answers as this one.
