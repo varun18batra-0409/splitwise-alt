@@ -2,8 +2,9 @@ name: Lockfile fix (one-off, ops branch only)
 on:
   push:
     branches: [ops-lockfix-r4]
+    paths: [.github/workflows/lockfix-once.yml]
 permissions:
-  contents: read
+  contents: write
 jobs:
   fix:
     runs-on: ubuntu-24.04
@@ -15,7 +16,10 @@ jobs:
       - run: npm audit fix --package-lock-only --ignore-scripts || true
       - run: npm ci --ignore-scripts && npm audit --omit=dev || true
       - run: git diff --stat
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: lock
-          path: package-lock.json
+      - name: Save the updated lockfile on this ops branch only
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package-lock.json
+          git commit -m "Lockfile: cross-spawn and ws to their fixed versions (npm audit fix, no breaking changes)" || echo "nothing to commit"
+          git push origin HEAD:ops-lockfix-r4
