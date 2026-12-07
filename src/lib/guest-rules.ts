@@ -199,7 +199,7 @@ export const ACTION_RULES: Record<string, RuleEntry> = {
   // bill-actions.ts
   saveBill: { rule: "acct", via: "me" },
   changeBill: { rule: "acct", via: "me" },
-  toggleMissedDay: { rule: "acct", via: "me" },
+  setMissedDay: { rule: "acct", via: "me" },
   listAdd: { rule: "open", note: "shopping list" },
   listToggle: { rule: "open", note: "shopping list" },
   listRemove: { rule: "open", note: "shopping list" },

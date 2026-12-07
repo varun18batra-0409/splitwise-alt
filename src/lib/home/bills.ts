@@ -280,6 +280,19 @@ export function toggleMissed(missed: string, period: string, day: number): strin
   return JSON.stringify(Object.fromEntries(keep.map((k) => [k, v[k]])));
 }
 
+// Set one day of the calendar to exactly "missed" or "came" (the same request sent twice gives the same answer).
+// Returns the input unchanged if the day is already in that state.
+export function setMissed(missed: string, period: string, day: number, on: boolean): string {
+  if (missedDays(missed, period).includes(day) === on) return missed;
+  return toggleMissed(missed, period, day);
+}
+
+// What the calendar button asked for: "1" = the day didn't come, "0" = it came. Missing (a page opened before this check) or anything
+// else is not guessed at: null, and the person is asked to look again.
+export function parseMissedChoice(v: unknown): boolean | null {
+  return v === "1" ? true : v === "0" ? false : null;
+}
+
 // A daily bill set up part-way through a month: the days before it started,
 // as "missed" ({"2026-10":[1,…,19]}), so it's charged only from the start.
 export function daysBefore(period: string, today: string): string {

@@ -14,6 +14,7 @@ import { monthWindow, onDate } from "./home-data";
 import { FORM_OUT_OF_DATE } from "../form-currency";
 import { GroupChanged, groupChangedText, guardGroup } from "../money-guard";
 import { settlingSelfRefusal } from "../settling-db";
+import { capabilityRefusal, requireActorNow } from "../capability";
 
 type Result = { ok: true } | { ok: false; error: string };
 
@@ -58,6 +59,7 @@ export async function saveBudgetsFor(
     await db.$transaction(async (tx) => {
       // First: the group is still in the currency the page showed (and this person still in it).
       await guardGroup(tx, groupId, { currency: opts.currency ?? group.currency, actorId, allowClosed: true });
+      await requireActorNow(tx, groupId, actorId, { settling: "refuse", hold: false }); // not settling up only by now either
       let wrote = 0;
       const details: string[] = []; // only the boxes this save actually wrote (another person's identical change is theirs, not this person's)
       for (const c of [...clear.map((x) => ({ ...x, amount: null as number | null })), ...set]) {
@@ -87,6 +89,8 @@ export async function saveBudgetsFor(
     });
   } catch (err) {
     if (err instanceof GroupChanged) return { ok: false, error: groupChangedText(err) };
+    const refused = capabilityRefusal(err);
+    if (refused) return { ok: false, error: refused };
     if (err instanceof BudgetMoved) {
       return { ok: false, error: `${getCategory(err.category).label} ${err.now === null ? "was cleared" : `changed to ${formatMoney(err.now, group.currency)}`} since you opened this page, so nothing was saved.` };
     }

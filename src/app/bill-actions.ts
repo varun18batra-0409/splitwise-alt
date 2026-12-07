@@ -4,7 +4,8 @@ import { SITE_URL } from "@/lib/site";
 import { isGroupAdmin } from "@/lib/group-admin";
 
 import { redirect } from "@/lib/fresh-redirect";
-import { billCommand, saveBillFor, toggleMissedDayFor } from "@/lib/home/bill-setup";
+import { parseMissedChoice } from "@/lib/home/bills";
+import { billCommand, saveBillFor, setMissedDayFor } from "@/lib/home/bill-setup";
 import { addListItem, buyListItems, goingShopping, removeListItem, toggleListItem } from "@/lib/home/list-db";
 import { cleanKey } from "@/lib/once";
 import { tripFromGoalOnce } from "@/lib/goal-trip";
@@ -96,10 +97,13 @@ export async function changeBill(formData: FormData) {
   redirect(formData.get("command") === "stop" ? `/groups/${groupId}?tab=bills` : `/groups/${groupId}/bills/${billId}?saved=1`);
 }
 
-export async function toggleMissedDay(formData: FormData) {
+export async function setMissedDay(formData: FormData) {
   const groupId = String(formData.get("groupId") ?? "");
   const billId = String(formData.get("billId") ?? "");
-  const r = await toggleMissedDayFor(groupId, await me(groupId), billId, String(formData.get("period") ?? ""), Number(formData.get("day")));
+  const actor = await me(groupId);
+  const missed = parseMissedChoice(formData.get("missed"));
+  if (missed === null) redirect(await flashTo(["groups", groupId, "bills", billId], { error: FORM_OUT_OF_DATE }));
+  const r = await setMissedDayFor(groupId, actor, billId, String(formData.get("period") ?? ""), Number(formData.get("day")), missed);
   if (!r.ok) redirect(await flashTo(["groups", groupId, "bills", billId], { error: r.error }));
   redirect(`/groups/${groupId}/bills/${billId}#calendar`);
 }

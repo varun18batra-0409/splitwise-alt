@@ -45,7 +45,7 @@ const A = await import("@/app/actions");
 const B = await import("@/app/bill-actions");
 const { billBadge, countedMissed, dailyTotal, dayRangeLabel, isStopped, nextBillLabel, pausedDays, periodsDue, stopDone, stopLines } = await import("@/lib/home/bills");
 const { addWaitingBill, billExpenseInput, billFormFingerprint, billStatuses, prepaidFor, runBillsForGroup, stopWordsFor } = await import("@/lib/home/bills-db");
-const { billCommand, saveBillFor, toggleMissedDayFor } = await import("@/lib/home/bill-setup");
+const { billCommand, saveBillFor, setMissedDayFor } = await import("@/lib/home/bill-setup");
 const { moveOut, moveBackInFor } = await import("@/lib/home/moving-db");
 const { dailyPrecharge } = await import("@/lib/home/moving");
 const { setExpenseDeleted } = await import("@/lib/save-expense");
@@ -321,8 +321,8 @@ describe("stopping a daily bill", () => {
   it("10. the calendar after the stop: 22 Nov can't be tapped (exact words); 5 Nov can: 18 days = 108,000 (36,000 each)", async () => {
     const f = await flat("ten");
     await billCommand(f.groupId, f.a, f.billId, "stop", at("2026-11-20"));
-    expect(await toggleMissedDayFor(f.groupId, f.a, f.billId, "2026-11", 22)).toEqual({ ok: false, error: "Milk stopped on 20 Nov, so days from then aren’t counted." });
-    expect((await toggleMissedDayFor(f.groupId, f.a, f.billId, "2026-11", 5)).ok).toBe(true);
+    expect(await setMissedDayFor(f.groupId, f.a, f.billId, "2026-11", 22, true)).toEqual({ ok: false, error: "Milk stopped on 20 Nov, so days from then aren’t counted." });
+    expect((await setMissedDayFor(f.groupId, f.a, f.billId, "2026-11", 5, true)).ok).toBe(true);
     expect(dailyTotal(await billOf(f), "2026-11")).toEqual({ days: 18, amount: 108000 });
     await runBillsForGroup(f.groupId, at("2026-12-01"));
     const list = await live(f.groupId);
@@ -347,7 +347,7 @@ describe("stopping a daily bill", () => {
     const g = await flat("fifteen-b");
     await billCommand(g.groupId, g.a, g.billId, "pause", at("2026-11-20"));
     expect(await saveBillFor(g.groupId, g.a, { ...input, billId: g.billId, nature: "fixed", payer: g.a })).toEqual({ ok: false, error: "Milk is paused, so its type can’t change. Start it again first." });
-    expect(await toggleMissedDayFor(g.groupId, g.a, g.billId, "2026-11", 22)).toEqual({ ok: false, error: "Milk is paused from 20 Nov, so days from then aren’t counted." });
+    expect(await setMissedDayFor(g.groupId, g.a, g.billId, "2026-11", 22, true)).toEqual({ ok: false, error: "Milk is paused from 20 Nov, so days from then aren’t counted." });
     // A paused daily bill with no pause day written adds nothing.
     const h = await flat("fifteen-c");
     await db.bill.update({ where: { id: h.billId }, data: { paused: true, pausedAt: null } });

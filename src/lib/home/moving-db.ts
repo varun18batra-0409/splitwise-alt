@@ -15,6 +15,7 @@ import { DEFAULT_TIME_ZONE, dayKey } from "../dates";
 import { addPrepaid, dailyPrecharge, depositRefunds, leaverPayments, parsePrepaid, proRataShares, removePrepaid, type DailyPrecharge } from "./moving";
 import { monthsBetween, payerFor } from "./bills";
 import type { Transfer } from "../settle";
+import { requireActorNow } from "../capability";
 import { GroupChanged, groupChangedText, guardGroup, ledgerInTx, LeaverBreak, leaverBalanceBreaks, leaversOffZero } from "../money-guard";
 import { needsOkFor } from "../payment-ok";
 import { pushToReceiver } from "../payment-claims";
@@ -789,6 +790,8 @@ export async function moveBackInFor(
   if (!member) return { ok: false, error: "That person isn’t in the group." };
   if (actorId === memberId) return { ok: false, error: SETTLING_SELF_MOVED_BACK };
   const settling = await settlingIn(db, groupId);
+  // Someone settling up only can't mark another person as moved back in (only a full member can). Checked before the quiet "already done" below.
+  if (settling.has(actorId)) return { ok: false, error: SETTLING_SELF };
   // Already done (a second tap): quietly fine if they are a member now. If they were square and have been moved out again meanwhile, say so.
   if (!settling.has(memberId)) return member.leftAt || member.removedAt ? { ok: false, error: MOVED_OUT_AGAIN(member.name) } : { ok: true };
   const today = dayKey(now, DEFAULT_TIME_ZONE);
@@ -798,8 +801,11 @@ export async function moveBackInFor(
   try {
     const eventId = await db.$transaction(async (tx) => {
       await guardGroup(tx, groupId, { currency: group.currency, actorId });
+      // The person doing this is still a full member as the write begins (a bring-back since the first look is refused, nothing written).
+      const settlingNow = await settlingIn(tx, groupId);
+      await requireActorNow(tx, groupId, actorId, { settling: "refuse", hold: false, known: settlingNow });
       // Only if they are still settling up only as read (two people tapping at once, or a payment that squared them, change it once).
-      if (!(await settlingIn(tx, groupId)).has(memberId)) throw new Error("NOT_SETTLING");
+      if (!settlingNow.has(memberId)) throw new Error("NOT_SETTLING");
       if (flat) {
         const claimed = await tx.member.updateMany({ where: { id: memberId, groupId, leftAt: null, joinedFrom: member.joinedFrom }, data: { joinedFrom: parsed } });
         if (claimed.count !== 1) throw new Error("MEMBER_CHANGED");
@@ -816,6 +822,7 @@ export async function moveBackInFor(
     return { ok: true, eventId };
   } catch (err) {
     if (err instanceof GroupChanged) return { ok: false, error: groupChangedText(err) };
+    if (err instanceof SettlingStopped) return { ok: false, error: SETTLING_SELF };
     const msg = String((err as Error)?.message ?? err);
     if (msg.includes("NOT_SETTLING")) {
       const nowRow = await db.member.findUnique({ where: { id: memberId }, select: { leftAt: true, removedAt: true } });

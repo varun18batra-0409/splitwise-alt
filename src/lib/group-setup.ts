@@ -3,6 +3,7 @@ import { hasLeft, LEFT_ERROR } from "./active";
 import { db } from "./db";
 import { isSupportedCurrency } from "./money";
 import { logEvent, type Db } from "./events";
+import { capabilityRefusal, requireActorNow } from "./capability";
 import { MAX_PHOTO_BYTES, cleanCover, photoType } from "./covers";
 import { cleanPhoto } from "./strip-meta";
 import { cleanTripDates, tripRange } from "./countdown";
@@ -76,6 +77,7 @@ export async function setTripDates(groupId: string, actorId: string, start: stri
   const label = (s: string, e: string) => (!s ? "not set" : tripRange(s, e));
   let eventId: string | undefined;
   const write = async (tx: Db) => {
+    await requireActorNow(tx, groupId, actorId, { settling: "allow" }); // first: still in the group as the write begins
     await tx.group.update({ where: { id: g.id }, data: { tripStart: r.start, tripEnd: r.end } });
     eventId = await logEvent(tx, {
       groupId,
@@ -85,8 +87,14 @@ export async function setTripDates(groupId: string, actorId: string, start: stri
       details: [`Trip dates: ${label(g.tripStart, g.tripEnd)} → ${label(r.start, r.end)}`],
     });
   };
-  if (opts?.tx) await write(opts.tx);
-  else await db.$transaction(write);
+  try {
+    if (opts?.tx) await write(opts.tx);
+    else await db.$transaction(write);
+  } catch (err) {
+    const text = capabilityRefusal(err);
+    if (text) return { ok: false, error: text };
+    throw err;
+  }
   return { ok: true, eventId };
 }
 
@@ -145,6 +153,7 @@ export async function updateSharing(
 
   const label = weightsLabel(active.map((m) => next[m.id])) || "equally";
   const write = async (tx: Db) => {
+    await requireActorNow(tx, groupId, actorId, { settling: "allow" }); // first: still in the group as the write begins
     if (type !== group.type) await tx.group.update({ where: { id: group.id }, data: { type } });
     for (const m of changed) await tx.member.update({ where: { id: m.id }, data: { splitWeight: next[m.id] } });
     return logEvent(tx, {
@@ -155,8 +164,14 @@ export async function updateSharing(
       details: active.map((m) => `${m.name}: ${type === "couple" ? `${next[m.id]}%` : `${Number((next[m.id] / 100).toFixed(2))} share${next[m.id] === 100 ? "" : "s"}`}`),
     });
   };
-  const eventId = opts?.tx ? await write(opts.tx) : await db.$transaction(write);
-  return { ok: true, eventId };
+  try {
+    const eventId = opts?.tx ? await write(opts.tx) : await db.$transaction(write);
+    return { ok: true, eventId };
+  } catch (err) {
+    const text = capabilityRefusal(err);
+    if (text) return { ok: false, error: text };
+    throw err;
+  }
 }
 
 // Where a new trip goes (optional): as typed, and a country from the list.

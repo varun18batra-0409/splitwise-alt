@@ -8,6 +8,7 @@ import { setTripDates, updateSharing } from "./group-setup";
 import { saveSettleRulesFor } from "./home/bill-setup";
 import type { Db } from "./events";
 import { LEFT_ERROR } from "./active";
+import { capabilityRefusal, requireActorNow } from "./capability";
 import { isSupportedCurrency, parsePercent, toInputAmount } from "./money";
 import { parseNotify } from "./notify-prefs";
 import { retryOnceIfBusy } from "./once";
@@ -227,6 +228,14 @@ async function saveInside(tx: Db, groupId: string, actorId: string, f: SettingsF
   const me = group.members.find((m) => m.id === actorId);
   if (!me) return stop("Only people in this group can change it.");
   if (me.leftAt) return stop(LEFT_ERROR);
+  // Checked again as the write begins (removed since the page was drawn): each part below still applies its own settling rule.
+  try {
+    await requireActorNow(tx, groupId, actorId, { settling: "allow" });
+  } catch (err) {
+    const text = capabilityRefusal(err);
+    if (text) return stop(text);
+    throw err;
+  }
 
   const was = f.was;
   const current = settingsSnapshot(group, group.members);

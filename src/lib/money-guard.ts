@@ -75,11 +75,11 @@ export async function guardGroup(tx: Tx, groupId: string, o: GuardOptions): Prom
   }
   const ids = [...new Set([...(o.actorId ? [o.actorId] : []), ...(o.involvedIds ?? [])])];
   if (!ids.length) return;
-  const rows = await tx.member.findMany({ where: { groupId, id: { in: ids } }, select: { id: true, name: true, leftAt: true } });
+  const rows = await tx.member.findMany({ where: { groupId, id: { in: ids } }, select: { id: true, name: true, leftAt: true, removedAt: true } });
   const by = new Map(rows.map((m) => [m.id, m]));
   if (o.actorId) {
     const me = by.get(o.actorId);
-    if (!me || me.leftAt) throw new GroupChanged("actor_left");
+    if (!me || me.leftAt || me.removedAt) throw new GroupChanged("actor_left"); // (a removal also sets leftAt; removedAt is the safety net for an odd row)
   }
   for (const id of o.involvedIds ?? []) {
     const m = by.get(id);

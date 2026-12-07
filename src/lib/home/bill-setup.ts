@@ -4,8 +4,8 @@ import { claimKey, fingerprintOf, isDuplicateKey, keyState, STALE_KEY_ERROR, wit
 import { GroupChanged, groupChangedText, guardGroup } from "../money-guard";
 import { formatMoney, formatPercent, parseAmount, parsePercent } from "../money";
 import { typedZero } from "../zero-amount";
-import { BILL_TEMPLATES, addMissed, daysBefore, daysInRange, firstMonth, isStopped, monthsBetween, ordinalDay, pausedDays, periodsDue, skipTarget, toggleMissed } from "./bills";
-import { addMonths, dueKey } from "./month";
+import { BILL_TEMPLATES, addMissed, daysBefore, daysInRange, firstMonth, isStopped, monthsBetween, ordinalDay, pausedDays, periodsDue, setMissed, skipTarget } from "./bills";
+import { addMonths, daysInMonth, dueKey } from "./month";
 import { parsePrepaid } from "./moving";
 import type { Prisma } from "@prisma/client";
 import { cutAt, finishStoppedBill, parseSplit, stopWordsFor } from "./bills-db";
@@ -13,6 +13,7 @@ import { DEFAULT_TIME_ZONE, dayKey } from "../dates";
 import { squareSettlersNow } from "../settling-run";
 import { settlingIn, settlingSelfRefusal } from "../settling-db";
 import { SETTLING_SELF } from "../settling";
+import { capabilityRefusal, requireActorNow } from "../capability";
 
 // Setting bills up and changing them (database side, checked here).
 
@@ -29,6 +30,11 @@ const CHANGED_NOW = (bill: string) => `${bill} changed just now. Check it and tr
 const dayLabel = (day: string) => `${Number(day.slice(8, 10))} ${SHORT_MONTHS[Number(day.slice(5, 7)) - 1] ?? ""}`;
 class BillLocked extends Error {}
 class SkipRefused extends Error {}
+// A refusal from requireActorNow (removed, or settling up only, as the write began): the words to show, nothing was saved.
+const refusal = (err: unknown): Result | null => {
+  const text = capabilityRefusal(err);
+  return text ? { ok: false, error: text } : null;
+};
 // The split as people, not as text: the same people and amounts compare equal whatever order or spacing the JSON has.
 const splitKey = (json: string) => {
   const v = parseSplit(json);
@@ -140,6 +146,7 @@ export async function saveBillFor(groupId: string, actorId: string, input: BillI
       await db.$transaction(async (tx) => {
         // First: the group is still in the currency the amount was typed in (a closed group could always have its bills edited), and this person still in it.
         await guardGroup(tx, groupId, { currency: input.currency ?? group.currency, actorId, allowClosed: true });
+        await requireActorNow(tx, groupId, actorId, { settling: "refuse", hold: false }); // not settling up only by now either
         // A daily bill with a move-out share charged for a month that isn't added yet: the share was worked out at today's price, type
         // and split, so those can't change until the month is added (the name and who pays still can). Read again here, in the write.
         const cur = await tx.bill.findFirst({ where: { id: existing.id, groupId, deletedAt: null } });
@@ -167,6 +174,8 @@ export async function saveBillFor(groupId: string, actorId: string, input: BillI
     } catch (err) {
       if (err instanceof BillLocked) return { ok: false, error: err.message };
       if (err instanceof GroupChanged) return { ok: false, error: groupChangedText(err) };
+      const refused = refusal(err);
+      if (refused) return refused;
       throw err;
     }
     return { ok: true, id: existing.id };
@@ -182,6 +191,7 @@ export async function saveBillFor(groupId: string, actorId: string, input: BillI
   try {
     const bill = await withRetry(() => db.$transaction(async (tx) => {
       await guardGroup(tx, groupId, { currency: input.currency ?? group.currency, actorId, allowClosed: true });
+      await requireActorNow(tx, groupId, actorId, { settling: "refuse", hold: false });
       // A daily bill set up mid-month counts only from today: earlier days are marked as not come.
       const missed = nature === "daily" ? daysBefore(startMonth, dayKey(now, tz)) : "{}";
       const b = await tx.bill.create({ data: { ...data, groupId, startMonth, tz, createdById: actorId, missed } });
@@ -192,6 +202,8 @@ export async function saveBillFor(groupId: string, actorId: string, input: BillI
     return { ok: true, id: bill.id };
   } catch (err) {
     if (err instanceof GroupChanged) return { ok: false, error: groupChangedText(err) };
+    const refused = refusal(err);
+    if (refused) return refused;
     if (isDuplicateKey(err)) {
       // Another request with this key won the race: give back its bill.
       const again = await keyState(input.key, fp);
@@ -236,6 +248,7 @@ async function billCommandOnce(groupId: string, actorId: string, billId: string,
     let done: "ok" | "quiet" | "charged" | "added" | "none";
     try {
       done = await withRetry(() => db.$transaction(async (tx) => {
+        await requireActorNow(tx, groupId, actorId, { settling: "refuse" }); // first: still in the group, not settling up only
         if (await charged(tx)) return "charged" as const;
         const row = await tx.billRun.findUnique({ where: { billId_period: { billId, period } } });
         if (row) {
@@ -273,6 +286,8 @@ async function billCommandOnce(groupId: string, actorId: string, billId: string,
         return "ok" as const;
       }));
     } catch (err) {
+      const refused = refusal(err);
+      if (refused) return refused;
       if (!(err instanceof SkipRefused)) throw err;
       done = "added";
     }
@@ -286,8 +301,19 @@ async function billCommandOnce(groupId: string, actorId: string, billId: string,
     // Nothing is charged now: the days so far are added with the monthly bill on the 1st (see periodsDue).
     if (!bill.paused) {
       const from = await cutAt(bill, now);
-      const done = await db.bill.updateMany({ where: { id: billId, deletedAt: null, paused: false, prepaid: bill.prepaid }, data: { paused: true, pausedAt: from } });
-      if (done.count !== 1) return { ok: false, error: CHANGED_NOW(bill.name) };
+      await opts.afterRead?.();
+      try {
+        const claimed = await db.$transaction(async (tx) => {
+          await requireActorNow(tx, groupId, actorId, { settling: "refuse" });
+          const done = await tx.bill.updateMany({ where: { id: billId, deletedAt: null, paused: false, prepaid: bill.prepaid }, data: { paused: true, pausedAt: from } });
+          return done.count === 1;
+        });
+        if (!claimed) return { ok: false, error: CHANGED_NOW(bill.name) };
+      } catch (err) {
+        const refused = refusal(err);
+        if (refused) return refused;
+        throw err;
+      }
       const words = bill.nature === "daily" ? await stopWordsFor(billId, now) : null;
       await logEvent(db, { groupId, actorId, kind: "bill_changed", text: `paused ${bill.name}`, ...(words ? { details: [words.words.pausedNote] } : {}) });
       return { ok: true, id: billId };
@@ -298,7 +324,11 @@ async function billCommandOnce(groupId: string, actorId: string, billId: string,
     // bill skips the months it fell due in; a daily one counts those days as not come.
     const today = dayKey(now, bill.tz);
     const from = bill.pausedAt ? dayKey(bill.pausedAt, bill.tz) : "";
-    const claimed = await db.$transaction(async (tx) => {
+    await opts.afterRead?.();
+    let claimed: boolean;
+    try {
+    claimed = await db.$transaction(async (tx) => {
+      await requireActorNow(tx, groupId, actorId, { settling: "refuse" }); // first: nothing below is written for someone removed or settling
       // Only if the bill is still exactly as it was read (a stop or a second start-again in the gap changes it once).
       const mine = await tx.bill.updateMany({ where: { id: billId, deletedAt: null, paused: true, pausedAt: bill.pausedAt, endMonth: "" }, data: { paused: false, pausedAt: null } });
       if (mine.count !== 1) return false;
@@ -319,6 +349,11 @@ async function billCommandOnce(groupId: string, actorId: string, billId: string,
       await tx.bill.update({ where: { id: billId }, data: { missed } });
       return true;
     });
+    } catch (err) {
+      const refused = refusal(err);
+      if (refused) return refused;
+      throw err;
+    }
     if (!claimed) return { ok: false, error: CHANGED_NOW(bill.name) };
   } else if (command === "stop") {
     // A stop is a pause with an end month: nothing is charged now, and the bill goes once nothing is left to add (finishStoppedBill).
@@ -326,18 +361,40 @@ async function billCommandOnce(groupId: string, actorId: string, billId: string,
       // A paused daily bill with no pause day has no days to add (writing "now" would make the paused days chargeable). It becomes stopped
       // as it is, and goes at once unless an earlier month is still waiting: then it stays until that month is added or skipped.
       if (bill.paused && !bill.pausedAt && bill.nature === "daily") {
-        const ended = await db.bill.updateMany({ where: { id: billId, deletedAt: null, paused: true, pausedAt: null, endMonth: "" }, data: { endMonth: dayKey(now, bill.tz || DEFAULT_TIME_ZONE).slice(0, 7) } });
-        if (ended.count !== 1) return { ok: false, error: CHANGED_NOW(bill.name) };
+        await opts.afterRead?.();
+        try {
+          const ended = await db.$transaction(async (tx) => {
+            await requireActorNow(tx, groupId, actorId, { settling: "refuse" });
+            const hit = await tx.bill.updateMany({ where: { id: billId, deletedAt: null, paused: true, pausedAt: null, endMonth: "" }, data: { endMonth: dayKey(now, bill.tz || DEFAULT_TIME_ZONE).slice(0, 7) } });
+            return hit.count === 1;
+          });
+          if (!ended) return { ok: false, error: CHANGED_NOW(bill.name) };
+        } catch (err) {
+          const refused = refusal(err);
+          if (refused) return refused;
+          throw err;
+        }
         await logEvent(db, { groupId, actorId, kind: "bill_changed", text: `stopped ${bill.name}` });
         await finishStoppedBill(billId, now);
         return { ok: true, id: billId };
       }
       const at = bill.pausedAt ?? (await cutAt(bill, now));
-      const done = await db.bill.updateMany({
-        where: { id: billId, deletedAt: null, paused: bill.paused, pausedAt: bill.pausedAt, endMonth: "", prepaid: bill.prepaid },
-        data: { paused: true, pausedAt: at, endMonth: dayKey(at, bill.tz || DEFAULT_TIME_ZONE).slice(0, 7) },
-      });
-      if (done.count !== 1) return { ok: false, error: CHANGED_NOW(bill.name) };
+      await opts.afterRead?.();
+      try {
+        const claimed = await db.$transaction(async (tx) => {
+          await requireActorNow(tx, groupId, actorId, { settling: "refuse" });
+          const done = await tx.bill.updateMany({
+            where: { id: billId, deletedAt: null, paused: bill.paused, pausedAt: bill.pausedAt, endMonth: "", prepaid: bill.prepaid },
+            data: { paused: true, pausedAt: at, endMonth: dayKey(at, bill.tz || DEFAULT_TIME_ZONE).slice(0, 7) },
+          });
+          return done.count === 1;
+        });
+        if (!claimed) return { ok: false, error: CHANGED_NOW(bill.name) };
+      } catch (err) {
+        const refused = refusal(err);
+        if (refused) return refused;
+        throw err;
+      }
       const words = bill.nature === "daily" ? await stopWordsFor(billId, now) : null;
       await logEvent(db, { groupId, actorId, kind: "bill_changed", text: `stopped ${bill.name}`, ...(words ? { details: [words.words.stoppedNote] } : {}) });
       await finishStoppedBill(billId, now);
@@ -350,44 +407,56 @@ async function billCommandOnce(groupId: string, actorId: string, billId: string,
   return { ok: true, id: billId };
 }
 
-// Daily bill calendar: tap a day it didn't come (or did after all).
-export async function toggleMissedDayFor(groupId: string, actorId: string, billId: string, period: string, day: number): Promise<Result> {
+// Daily bill calendar: set a day to "didn't come" (missed: true) or "came after all" (missed: false). The request says what it wants, not
+// "flip it", so the same request sent twice (a double tap, a resend) gives the same answer. A day already in that state saves nothing.
+export async function setMissedDayFor(groupId: string, actorId: string, billId: string, period: string, day: number, missed: boolean, opts: { afterRead?: () => Promise<void> } = {}): Promise<Result> {
   const bill = await db.bill.findFirst({ where: { id: billId, groupId, deletedAt: null, nature: "daily" }, include: { group: { include: { members: true } } } });
   if (!bill) return { ok: false, error: "That bill no longer exists." };
   if (!bill.group.members.some((m) => m.id === actorId && !m.leftAt)) return { ok: false, error: "Only people in this group can change bills." };
   const noSettling = await settlingSelfRefusal(db, groupId, actorId);
   if (noSettling) return { ok: false, error: noSettling };
-  if (!/^\d{4}-\d{2}$/.test(period) || !Number.isInteger(day)) return { ok: false, error: "That day isn’t valid." };
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period) || !Number.isInteger(day) || day < 1 || day > daysInMonth(period)) return { ok: false, error: "That day isn’t valid." };
+  await opts.afterRead?.();
   // Compare and set: the new list is written only if the bill's list is still the one it was worked out from, and the
   // month still isn't added. If another tap got in first (a second phone, a double tap), read again and apply this
-  // tap on top of theirs, so neither day is lost.
-  let current = bill.missed;
+  // request on top of theirs, so neither day is lost.
   for (let tries = 0; tries < 6; tries++) {
-    const done = await withRetry(() => db.$transaction(async (tx) => {
-      // Only months not added yet can change.
-      if (await tx.billRun.findUnique({ where: { billId_period: { billId, period } } })) return "added" as const;
-      // The days up to a leaver's last day were charged to them when they moved out: those days can't change (read again here, in the write).
-      const now = await tx.bill.findFirst({ where: { id: billId, groupId, deletedAt: null, nature: "daily" }, select: { name: true, prepaid: true, paused: true, pausedAt: true, endMonth: true, tz: true, nature: true } });
-      if (!now) return "moved" as const;
-      // The days a pause or stop cuts off are not counted: tapping one would change nothing.
-      if (pausedDays(now, period).includes(day) && now.pausedAt) {
-        const from = dayLabel(dayKey(now.pausedAt, now.tz || DEFAULT_TIME_ZONE));
-        return { locked: now.endMonth ? `${now.name} stopped on ${from}, so days from then aren’t counted.` : `${now.name} is paused from ${from}, so days from then aren’t counted.` };
-      }
-      for (const x of parsePrepaid(now.prepaid)[period] ?? []) {
-        if (x.d && day > Number(x.d.slice(8, 10))) continue;
-        const who = (await tx.member.findUnique({ where: { id: x.m }, select: { name: true } }))?.name ?? "Someone";
-        return { locked: x.d ? `${who}’s share of ${now.name} up to ${Number(x.d.slice(8, 10))} ${SHORT_MONTHS[Number(x.d.slice(5, 7)) - 1] ?? ""} was charged when they moved out, so those days can’t change.` : `${who}’s share of ${now.name} was charged when they moved out, so those days can’t change.` };
-      }
-      const set = await tx.bill.updateMany({ where: { id: billId, deletedAt: null, missed: current, prepaid: now.prepaid, paused: now.paused, pausedAt: now.pausedAt }, data: { missed: toggleMissed(current, period, day) } });
-      return set.count === 1 ? ("saved" as const) : ("moved" as const);
-    }));
+    let done: "added" | "saved" | "moved" | { locked: string };
+    try {
+      done = await withRetry(() => db.$transaction(async (tx) => {
+        // First: this person is still in the group and not settling up only (nothing below is written otherwise).
+        await requireActorNow(tx, groupId, actorId, { settling: "refuse" });
+        // Only months not added yet can change.
+        if (await tx.billRun.findUnique({ where: { billId_period: { billId, period } } })) return "added" as const;
+        // The days up to a leaver's last day were charged to them when they moved out: those days can't change (read again here, in the write).
+        const now = await tx.bill.findFirst({ where: { id: billId, groupId, deletedAt: null, nature: "daily" }, select: { name: true, prepaid: true, paused: true, pausedAt: true, endMonth: true, tz: true, nature: true, missed: true } });
+        if (!now) return "moved" as const;
+        // The days a pause or stop cuts off are not counted: tapping one would change nothing.
+        if (pausedDays(now, period).includes(day) && now.pausedAt) {
+          const from = dayLabel(dayKey(now.pausedAt, now.tz || DEFAULT_TIME_ZONE));
+          return { locked: now.endMonth ? `${now.name} stopped on ${from}, so days from then aren’t counted.` : `${now.name} is paused from ${from}, so days from then aren’t counted.` };
+        }
+        for (const x of parsePrepaid(now.prepaid)[period] ?? []) {
+          if (x.d && day > Number(x.d.slice(8, 10))) continue;
+          const who = (await tx.member.findUnique({ where: { id: x.m }, select: { name: true } }))?.name ?? "Someone";
+          return { locked: x.d ? `${who}’s share of ${now.name} up to ${Number(x.d.slice(8, 10))} ${SHORT_MONTHS[Number(x.d.slice(5, 7)) - 1] ?? ""} was charged when they moved out, so those days can’t change.` : `${who}’s share of ${now.name} was charged when they moved out, so those days can’t change.` };
+        }
+        // Already as asked (a resend, or someone else marked the same day): saved, nothing to write.
+        const next = setMissed(now.missed, period, day, missed);
+        if (next === now.missed) return "saved" as const;
+        const set = await tx.bill.updateMany({ where: { id: billId, deletedAt: null, missed: now.missed, prepaid: now.prepaid, paused: now.paused, pausedAt: now.pausedAt }, data: { missed: next } });
+        return set.count === 1 ? ("saved" as const) : ("moved" as const);
+      }));
+    } catch (err) {
+      const refused = refusal(err);
+      if (refused) return refused;
+      throw err;
+    }
     if (typeof done === "object") return { ok: false, error: done.locked };
     if (done === "added") return { ok: false, error: "That month has already been added." };
     if (done === "saved") return { ok: true, id: billId };
-    const fresh = await db.bill.findFirst({ where: { id: billId, groupId, deletedAt: null, nature: "daily" }, select: { missed: true } });
+    const fresh = await db.bill.findFirst({ where: { id: billId, groupId, deletedAt: null, nature: "daily" }, select: { id: true } });
     if (!fresh) return { ok: false, error: "That bill no longer exists." };
-    current = fresh.missed;
   }
   return { ok: false, error: "That bill is changing right now. Try again in a moment." };
 }
@@ -397,7 +466,7 @@ export async function saveSettleRulesFor(
   groupId: string,
   actorId: string,
   input: { reminders: boolean; settleDay: number; settleMin: string },
-  opts?: { dryRun?: boolean; tx?: Db },
+  opts?: { dryRun?: boolean; tx?: Db; afterRead?: () => Promise<void> },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const c = opts?.tx ?? db;
   const group = await c.group.findUnique({ where: { id: groupId }, include: { members: true } });
@@ -415,10 +484,19 @@ export async function saveSettleRulesFor(
   if (min !== group.settleMin) changes.push(min ? `Leave out payments under ${formatMoney(min, group.currency)}` : "Show every payment");
   if (!changes.length || opts?.dryRun) return { ok: true };
   const write = async (tx: Db) => {
+    await requireActorNow(tx, groupId, actorId, { settling: "refuse" }); // first: still in the group, not settling up only
     await tx.group.update({ where: { id: groupId }, data: { reminders, settleDay: day, settleMin: min } });
     await logEvent(tx, { groupId, actorId, kind: "bill_changed", text: "changed how the group settles up", details: changes });
   };
-  if (opts?.tx) await write(opts.tx);
-  else await db.$transaction(write);
+  await opts?.afterRead?.();
+  try {
+    if (opts?.tx) await write(opts.tx);
+    else await db.$transaction(write);
+  } catch (err) {
+    // Inside the one Save the answer goes back to it (it stops and everything rolls back); on its own nothing was written.
+    const text = capabilityRefusal(err);
+    if (text) return { ok: false, error: text };
+    throw err;
+  }
   return { ok: true };
 }

@@ -254,7 +254,7 @@ export default async function PeoplePage({
               </form>
             )}
             {/* Settling up only: they share nothing new until someone ELSE says they have moved back in (from today, bills are shared again). */}
-            {settling.has(m.id) && !me && !leaver && group.type !== "direct" && (
+            {settling.has(m.id) && !me && !leaver && !settling.has(myId) && group.type !== "direct" && (
               <form action={movedBackIn} className="flex flex-wrap items-center gap-2 text-sm" data-moved-back-in>
                 {hidden}
                 <ConfirmButton message={confirmMovedBack(m.name)} className={small}>

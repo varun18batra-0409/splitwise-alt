@@ -1,11 +1,11 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
-import { toggleMissedDayFor } from "@/lib/home/bill-setup";
+import { setMissedDayFor } from "@/lib/home/bill-setup";
 
 // INV-04: tapping a day on a daily bill's calendar is a compare-and-set. Two taps at the same moment on
 // different days must both stay (neither overwrites the other).
 //
-// Hand-worked: the list starts empty. Tap 3 and tap 5 together -> {"2026-11":[3,5]}. Tap 3 again -> [5].
+// Hand-worked: the list starts empty. Tap 3 and tap 5 together -> {"2026-11":[3,5]}. Set 3 to "came" -> [5].
 
 const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 let groupId = "";
@@ -31,19 +31,19 @@ describe("missed-day taps", () => {
   });
 
   it("two taps at once on days 3 and 5 both stay: [3, 5]", async () => {
-    const [a, b] = await Promise.all([toggleMissedDayFor(groupId, me, billId, "2026-11", 3), toggleMissedDayFor(groupId, me, billId, "2026-11", 5)]);
+    const [a, b] = await Promise.all([setMissedDayFor(groupId, me, billId, "2026-11", 3, true), setMissedDayFor(groupId, me, billId, "2026-11", 5, true)]);
     expect([a.ok, b.ok]).toEqual([true, true]);
     expect(await missedNow()).toEqual([3, 5]);
   });
 
-  it("tapping a marked day again clears just that day: [5]", async () => {
-    expect((await toggleMissedDayFor(groupId, me, billId, "2026-11", 3)).ok).toBe(true);
+  it("setting a marked day to \"came\" clears just that day: [5]", async () => {
+    expect((await setMissedDayFor(groupId, me, billId, "2026-11", 3, false)).ok).toBe(true);
     expect(await missedNow()).toEqual([5]);
   });
 
   it("a month that has been added can't be changed", async () => {
     await db.billRun.create({ data: { billId, period: "2026-11", status: "added" } });
-    const r = await toggleMissedDayFor(groupId, me, billId, "2026-11", 9);
+    const r = await setMissedDayFor(groupId, me, billId, "2026-11", 9, true);
     expect(r).toEqual({ ok: false, error: "That month has already been added." });
     expect(await missedNow()).toEqual([5]);
   });

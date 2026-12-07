@@ -5,7 +5,7 @@ import { parseUndo } from "@/lib/events";
 import { setExpenseDeleted, saveExpense, type SaveExpenseInput } from "@/lib/save-expense";
 import { moveOut, moveOutPreview, setMoveInFor, MOVE_OUT_CLOSED } from "@/lib/home/moving-db";
 import { addWaitingBill, billExpenseInput, runBillsForGroup } from "@/lib/home/bills-db";
-import { billCommand, saveBillFor, toggleMissedDayFor } from "@/lib/home/bill-setup";
+import { billCommand, saveBillFor, setMissedDayFor } from "@/lib/home/bill-setup";
 import { moveOutConfirm } from "@/lib/move-confirm";
 import { addPrepaid } from "@/lib/home/moving";
 import { removeMembers, revertExpense, undoEvent } from "@/lib/undo";
@@ -342,10 +342,10 @@ describe("6. FB-8: a month with a move-out share charged can't be changed undern
     const { bill, ch } = await raviOut(w);
     expect(ch.amount).toBe(20800);
     const asha = w.id("Asha");
-    expect(await toggleMissedDayFor(w.gid, asha, bill.id, "2026-11", 5)).toEqual({ ok: false, error: "Ravi’s share of Milk up to 13 Nov was charged when they moved out, so those days can’t change." });
-    expect(await toggleMissedDayFor(w.gid, asha, bill.id, "2026-11", 13)).toMatchObject({ ok: false });
+    expect(await setMissedDayFor(w.gid, asha, bill.id, "2026-11", 5, true)).toEqual({ ok: false, error: "Ravi’s share of Milk up to 13 Nov was charged when they moved out, so those days can’t change." });
+    expect(await setMissedDayFor(w.gid, asha, bill.id, "2026-11", 13, true)).toMatchObject({ ok: false });
     expect((await db.bill.findUniqueOrThrow({ where: { id: bill.id } })).missed).toBe("{}");
-    expect(await toggleMissedDayFor(w.gid, asha, bill.id, "2026-11", 20)).toEqual({ ok: true, id: bill.id });
+    expect(await setMissedDayFor(w.gid, asha, bill.id, "2026-11", 20, true)).toEqual({ ok: true, id: bill.id });
     expect(JSON.parse((await db.bill.findUniqueOrThrow({ where: { id: bill.id } })).missed)).toEqual({ "2026-11": [20] });
 
     const edit = (over: Record<string, string>) => saveBillFor(w.gid, asha, { billId: bill.id, template: "milk", name: "Milk", nature: "daily", amount: "48", day: "31", payer: asha, split: "equal", ids: [], ...over }, new Date("2026-11-16T06:00:00Z"));
@@ -372,7 +372,7 @@ describe("6. FB-8: a month with a move-out share charged can't be changed undern
     const bill = await milk(w, w.id("Asha"));
     const r = await moveOut(
       w.gid, w.id("Asha"), { leaverId: w.id("Ravi"), lastDay: "2026-11-13", addDaily: true, requestKey: key("gap") }, new Date("2026-11-13T06:00:00Z"),
-      { afterRead: async () => void (await toggleMissedDayFor(w.gid, w.id("Asha"), bill.id, "2026-11", 5)) },
+      { afterRead: async () => void (await setMissedDayFor(w.gid, w.id("Asha"), bill.id, "2026-11", 5, true)) },
     );
     expect(r).toEqual({ ok: false, error: "A bill changed just now. Check it and try again." });
     expect(await db.expense.count({ where: { groupId: w.gid } })).toBe(0);

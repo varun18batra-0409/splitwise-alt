@@ -7,8 +7,9 @@ import { allocateByWeights } from "./split";
 import { formatMoney, formatPercent, isSupportedCurrency } from "./money";
 import { parseRate } from "./conversion";
 import { keepSquareAtZero, rebaseExpense, squareLimit, rebasePayment, type SquareExpense, type SquarePayment } from "./rebase";
-import { GroupChanged, ledgerInTx, moneySig } from "./money-guard";
-import { requireNotSettling, SettlingStopped, settlingSelfRefusal } from "./settling-db";
+import { GroupChanged, groupChangedText, ledgerInTx, moneySig } from "./money-guard";
+import { SettlingStopped, settlingSelfRefusal } from "./settling-db";
+import { requireActorNow } from "./capability";
 
 type Result = { ok: true; eventId?: string } | { ok: false; error: string; needsRate?: true };
 
@@ -31,7 +32,7 @@ export async function updateGroupBasics(
   groupId: string,
   actorId: string,
   changes: { name?: string; markupBp?: number; secondaryCurrency?: string },
-  opts?: { dryRun?: boolean; tx?: Db }, // tx: run inside the caller's transaction (the one Save)
+  opts?: { dryRun?: boolean; tx?: Db; afterRead?: () => Promise<void> }, // tx: run inside the caller's transaction (the one Save); afterRead: tests only
 ): Promise<Result> {
   const c = opts?.tx ?? db;
   const group = await c.group.findUnique({ where: { id: groupId }, include: { members: { select: { id: true } } } });
@@ -55,7 +56,8 @@ export async function updateGroupBasics(
 
   let lastEventId: string | undefined;
   const write = async (tx: Db) => {
-    if (markupChange) await requireNotSettling(tx, groupId, actorId); // first, before anything is written
+    // First, before anything is written: still in the group (and, for the card markup, not settling up only).
+    await requireActorNow(tx, groupId, actorId, { settling: markupChange ? "refuse" : "allow" });
     if (sec !== undefined && sec !== group.secondaryCurrency) {
       await tx.group.update({ where: { id: group.id }, data: { secondaryCurrency: sec } });
       const label = (v: string) => (v === "" ? "automatic" : v === "none" ? "off" : v);
@@ -91,11 +93,13 @@ export async function updateGroupBasics(
       });
     }
   };
+  await opts?.afterRead?.();
   try {
     if (opts?.tx) await write(opts.tx);
     else await db.$transaction(write);
   } catch (err) {
     if (err instanceof SettlingStopped) return { ok: false, error: err.message };
+    if (err instanceof GroupChanged) return { ok: false, error: groupChangedText(err) };
     throw err;
   }
   return { ok: true, eventId: lastEventId };
@@ -266,7 +270,7 @@ export async function changeGroupCurrency(groupId: string, actorId: string, newC
     // (Money saves do the same with guardGroup, so one of the two always loses cleanly.)
     const held = await tx.group.updateMany({ where: { id: groupId, deletedAt: null, currency: oldCurrency }, data: { currency: oldCurrency } });
     if (held.count !== 1) throw new Refused({ ok: false, error: "The group’s currency was changed just now. Check and try again." });
-    await requireNotSettling(tx, groupId, actorId);
+    await requireActorNow(tx, groupId, actorId, { settling: "refuse", hold: false }); // still in the group and not settling up only, as the write begins
     // A game that was started (or is still open) while we were reading: its chips would come out a cent off.
     if (await tx.potGame.count({ where: { groupId, status: "open", deletedAt: null } })) {
       throw new Refused({ ok: false, error: "Finish (or delete) the game that’s still open first, then change the currency." });
@@ -349,7 +353,7 @@ export async function changeGroupCurrency(groupId: string, actorId: string, newC
   } catch (e) {
     if (e instanceof Refused) return e.result;
     if (e instanceof SettlingStopped) return { ok: false, error: e.message };
-    if (e instanceof GroupChanged) return { ok: false, error: "The group’s currency was changed just now. Check and try again." };
+    if (e instanceof GroupChanged) return { ok: false, error: e.reason === "currency" ? "The group’s currency was changed just now. Check and try again." : groupChangedText(e) };
     throw e;
   }
 }

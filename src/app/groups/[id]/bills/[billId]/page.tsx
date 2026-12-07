@@ -10,7 +10,8 @@ import { billVersion } from "@/lib/home/bill-setup";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { AskFirstButton } from "@/components/AskFirstButton";
 import { skipAsk } from "@/lib/home/bill-skip-words";
-import { changeBill, toggleMissedDay } from "@/app/bill-actions";
+import { changeBill, setMissedDay } from "@/app/bill-actions";
+import { MissedDayButton } from "@/components/MissedDayButton";
 import { splitNameFor, weightsLabel } from "@/lib/group-types";
 import { billHold, countedMissed, dailyTotal, isStopped, missedDays, payerFor, skipTarget } from "@/lib/home/bills";
 import { holdReasonNow, parseSplit, stopWordsFor } from "@/lib/home/bills-db";
@@ -99,20 +100,13 @@ export default async function BillPage({
               const off = counted.includes(d);
               const cut = counted.includes(d) && !missed.includes(d); // cut off by the pause or stop: it can't be tapped
               return (
-                <form key={d} action={toggleMissedDay}>
+                <form key={d} action={setMissedDay}>
                   <input type="hidden" name="groupId" value={group.id} />
                   <input type="hidden" name="billId" value={bill.id} />
                   <input type="hidden" name="period" value={month} />
                   <input type="hidden" name="day" value={d} />
-                  <button
-                    type="submit"
-                    disabled={monthAdded || cut}
-                    aria-label={`${d}: ${off ? "didn’t come" : "came"}`}
-                    aria-pressed={off}
-                    className={`h-9 w-full rounded-lg text-xs tabular-nums ${off ? "border border-dashed border-gray-400 text-gray-500 line-through" : "bg-mist text-fg"}`}
-                  >
-                    {d}
-                  </button>
+                  <input type="hidden" name="missed" value={off ? "0" : "1"} />
+                  <MissedDayButton day={d} off={off} blocked={monthAdded || cut} />
                 </form>
               );
             })}
