@@ -11,7 +11,7 @@ import { placePhoto, tripPhotoSrc } from "./places";
 // (OwnPhoto) and an older WebP group photo falls through to the next choice until someone uploads again.
 type ShareGroup = { id: string; name: string; cover: string; type: string; coverAt: Date | null; tripPlace?: string | null };
 
-async function fetched(src: string, origin: string): Promise<string | null> {
+export async function fetched(src: string, origin: string): Promise<string | null> {
   const res = await fetch(new URL(src, origin));
   const type = (res.headers.get("content-type") ?? "").split(";")[0];
   if (!res.ok || !/^image\/(jpeg|png)$/.test(type)) return null;
