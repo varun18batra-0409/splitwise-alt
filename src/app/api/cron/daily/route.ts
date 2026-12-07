@@ -8,7 +8,7 @@ import { eraseExpiredGroups } from "@/lib/purge";
 import { pruneUnknownPlaces } from "@/lib/unknown-places";
 import { cleanOldNotifyLog } from "@/lib/notify-cleanup";
 import { cleanOldKeys } from "@/lib/offline/key-cleanup";
-import { writeJobRun } from "@/lib/job-health";
+import { watchedFailures, writeJobRun } from "@/lib/job-health";
 import { PART_NAMES, makeStop, finishDailyRun, markDailyStarted, runClaimedParts } from "@/lib/daily-job";
 
 // The daily job (Vercel Cron, 06:00 India time): adds the bills that are due.
@@ -122,6 +122,6 @@ export async function GET(req: Request) {
   const { sendOpsDigest } = await import("@/lib/ops-digest");
   const check = await sendOpsDigest(now, failed).catch(() => ({ sent: false, reason: "digest failed" }));
   // Written down last: when each part last got through and whether any failed (read by /api/health/jobs, the watchdog's check).
-  await writeJobRun(db, now, [...mainDone, ...done.filter((p) => !failed.includes(p))], failed, true);
+  await writeJobRun(db, now, [...mainDone, ...done.filter((p) => !failed.includes(p))], watchedFailures(failed, PART_NAMES), true);
   return Response.json({ ok: true, ...main.results, pulse, speedLogsRemoved, groupsErased, deferred, check });
 }

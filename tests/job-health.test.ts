@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BILLS_MAX_HOURS, jobsReport, parseJobHealth, recordRun, type JobHealth } from "../src/lib/job-health";
+import { BILLS_MAX_HOURS, jobsReport, parseJobHealth, recordRun, watchedFailures, type JobHealth } from "../src/lib/job-health";
 
 // The health decision for /api/health/jobs, as a pure function. Hand-worked, with "now" = 10 Dec 2026, 12:00 UTC.
 const now = new Date("2026-12-10T12:00:00Z");
@@ -63,5 +63,23 @@ describe("parseJobHealth", () => {
     expect(parseJobHealth(null)).toBeNull();
     expect(parseJobHealth("not json")).toBeNull();
     expect(parseJobHealth("{}")).toBeNull();
+  });
+});
+
+describe("watchedFailures", () => {
+  const MAIN = ["bills", "bill-asks", "reminders", "countdowns", "budgets", "summaries", "memories", "postcards", "blob-trash"];
+  it("counts the main parts and the erase of deleted groups, not clean-ups or the day pulse", () => {
+    expect(watchedFailures(["cleanup", "day-pulse", "cleanup-keys", "move-photos"], MAIN)).toEqual([]);
+    expect(watchedFailures(["reminders", "cleanup", "bills"], MAIN)).toEqual(["reminders", "bills"]);
+  });
+  it("'erase-deleted-groups (stopped early)' counts as the erase, once", () => {
+    expect(watchedFailures(["erase-deleted-groups", "erase-deleted-groups (stopped early)"], MAIN)).toEqual(["erase-deleted-groups"]);
+  });
+  it("a failed clean-up does not turn the watchdog red; the evening run mending a main part does clear it", () => {
+    const morning = recordRun(null, now, ["bills"], watchedFailures(["cleanup", "reminders"], MAIN), true);
+    expect(morning.lastRunFailed).toEqual(["reminders"]);
+    const evening = recordRun(morning, now, ["reminders"], watchedFailures([], MAIN), false);
+    expect(evening.lastRunFailed).toEqual([]);
+    expect(jobsReport(evening, now).ok).toBe(true);
   });
 });

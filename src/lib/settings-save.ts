@@ -186,12 +186,13 @@ async function conflict(tx: Db, groupId: string, actorId: string, thing: keyof t
   return stop(`${who} changed ${t.words} while you were editing. Check and save again.`, "conflict");
 }
 
-export async function saveAllSettings(groupId: string, actorId: string, f: SettingsForm, today: string): Promise<SettingsResult> {
+export async function saveAllSettings(groupId: string, actorId: string, f: SettingsForm, today: string, opts: { afterRead?: () => Promise<void> } = {}): Promise<SettingsResult> { // opts.afterRead: tests only
   // A pair of two people has no settings: nothing is read or written.
   if ((await db.group.findUnique({ where: { id: groupId }, select: { type: true } }))?.type === "direct") {
     return { ok: false, error: "This is just between two people, so it has no settings to change." };
   }
   let committed: { eventId?: string; wantedCurrency: string; currencyWrite: boolean };
+  await opts.afterRead?.(); // tests only: after the first look, before the write
   const attempt = () => db.$transaction((tx) => saveInside(tx, groupId, actorId, f, today), { timeout: 20000, maxWait: 10000 });
   try {
     // Two saves at the same instant: the database may answer "busy" (a Stop is our own answer, never retried).

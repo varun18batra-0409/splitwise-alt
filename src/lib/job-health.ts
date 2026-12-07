@@ -13,6 +13,13 @@ export type JobHealth = {
   lastRunFailed: string[]; // the parts that failed in the latest run (or in a catch-up since, until they get through)
 };
 
+// Which failures the watchdog counts: the main parts (the ones the evening run tries again) and the 30-day erase of deleted groups.
+// A failed clean-up or a missed day-end pulse is for the daily email, not an alarm. "erase-deleted-groups (stopped early)" counts as the erase.
+export function watchedFailures(failed: string[], mainParts: readonly string[]): string[] {
+  const kept = failed.map((f) => (f.startsWith("erase-deleted-groups") ? "erase-deleted-groups" : f)).filter((f) => f === "erase-deleted-groups" || mainParts.includes(f));
+  return [...new Set(kept)];
+}
+
 // Fold one run into what was written before.
 // `full`: the morning run (every part was tried), so its list of failures is the whole truth. A catch-up run (the evening) only tried
 // some parts: a part that got through is crossed off the old list, a part that failed again is added.

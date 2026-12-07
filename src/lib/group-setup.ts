@@ -4,6 +4,7 @@ import { db } from "./db";
 import { isSupportedCurrency } from "./money";
 import { logEvent, type Db } from "./events";
 import { capabilityRefusal, requireActorNow } from "./capability";
+import { settlingSelfRefusal } from "./settling-db";
 import { MAX_PHOTO_BYTES, cleanCover, photoType } from "./covers";
 import { cleanPhoto } from "./strip-meta";
 import { cleanTripDates, tripRange } from "./countdown";
@@ -63,7 +64,7 @@ function tripDatesOrNone(start = "", end = "") {
 }
 
 // Settings → trip dates. Logged in the group's history (so everyone sees the new dates).
-export async function setTripDates(groupId: string, actorId: string, start: string, end: string, today: string, opts?: { dryRun?: boolean; tx?: Db }): Promise<Result> {
+export async function setTripDates(groupId: string, actorId: string, start: string, end: string, today: string, opts?: { dryRun?: boolean; tx?: Db; afterRead?: () => Promise<void> }): Promise<Result> {
   const c = opts?.tx ?? db;
   const g = await c.group.findUnique({ where: { id: groupId }, include: { members: { select: { id: true } } } });
   if (!g || g.deletedAt) return { ok: false, error: "This group no longer exists." };
@@ -87,6 +88,7 @@ export async function setTripDates(groupId: string, actorId: string, start: stri
       details: [`Trip dates: ${label(g.tripStart, g.tripEnd)} → ${label(r.start, r.end)}`],
     });
   };
+  await opts?.afterRead?.(); // tests only: after the reads, before the write
   try {
     if (opts?.tx) await write(opts.tx);
     else await db.$transaction(write);
@@ -111,7 +113,7 @@ export async function updateSharing(
   groupId: string,
   actorId: string,
   input: { type: string; weights: Record<string, string> },
-  opts?: { dryRun?: boolean; tx?: Db },
+  opts?: { dryRun?: boolean; tx?: Db; afterRead?: () => Promise<void> },
 ): Promise<Result> {
   const c = opts?.tx ?? db;
   const group = await c.group.findUnique({ where: { id: groupId }, include: { members: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] } } });
@@ -149,11 +151,14 @@ export async function updateSharing(
   const sameRatio = oldW.every((w, i) => w * sumNew === newW[i] * sumOld);
   const changed = sameRatio ? [] : active.filter((m) => next[m.id] !== m.splitWeight);
   if (!changed.length && type === group.type) return { ok: true };
+  // Someone settling up only can't change the type or the shares: changing a flat's type would end "settling up only" for everyone.
+  const stopped = await settlingSelfRefusal(c, groupId, actorId);
+  if (stopped) return { ok: false, error: stopped };
   if (opts?.dryRun) return { ok: true };
 
   const label = weightsLabel(active.map((m) => next[m.id])) || "equally";
   const write = async (tx: Db) => {
-    await requireActorNow(tx, groupId, actorId, { settling: "allow" }); // first: still in the group as the write begins
+    await requireActorNow(tx, groupId, actorId, { settling: "refuse" }); // first: still in the group, and not settling up only, as the write begins
     if (type !== group.type) await tx.group.update({ where: { id: group.id }, data: { type } });
     for (const m of changed) await tx.member.update({ where: { id: m.id }, data: { splitWeight: next[m.id] } });
     return logEvent(tx, {
@@ -164,6 +169,7 @@ export async function updateSharing(
       details: active.map((m) => `${m.name}: ${type === "couple" ? `${next[m.id]}%` : `${Number((next[m.id] / 100).toFixed(2))} share${next[m.id] === 100 ? "" : "s"}`}`),
     });
   };
+  await opts?.afterRead?.(); // tests only: after the reads, before the write
   try {
     const eventId = opts?.tx ? await write(opts.tx) : await db.$transaction(write);
     return { ok: true, eventId };

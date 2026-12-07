@@ -73,7 +73,7 @@ export type BillInput = {
   currency?: string; // the currency the page was drawn in: the write refuses if the group's currency changed meanwhile
 };
 
-export async function saveBillFor(groupId: string, actorId: string, input: BillInput, now = new Date()): Promise<Result> {
+export async function saveBillFor(groupId: string, actorId: string, input: BillInput, now = new Date(), opts: { afterRead?: () => Promise<void> } = {}): Promise<Result> { // opts.afterRead: tests only
   const group = await db.group.findUnique({ where: { id: groupId }, include: { members: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] } } });
   if (!group || group.deletedAt) return { ok: false, error: "This group no longer exists." };
   if (group.type === "direct") return { ok: false, error: "This is just between two people, so it has none of these extras." };
@@ -142,6 +142,7 @@ export async function saveBillFor(groupId: string, actorId: string, input: BillI
     const existing = await db.bill.findFirst({ where: { id: input.billId, groupId, deletedAt: null } });
     if (!existing) return { ok: false, error: "That bill no longer exists." };
     if (isStopped(existing)) return { ok: false, error: STOPPED_CHANGE(existing.name) };
+    await opts.afterRead?.();
     try {
       await db.$transaction(async (tx) => {
         // First: the group is still in the currency the amount was typed in (a closed group could always have its bills edited), and this person still in it.
@@ -188,6 +189,7 @@ export async function saveBillFor(groupId: string, actorId: string, input: BillI
   const ks = await keyState(input.key, fp);
   if (ks.state === "stale") return { ok: false, error: STALE_KEY_ERROR };
   if (ks.state === "done") return { ok: true, id: ks.result };
+  await opts.afterRead?.();
   try {
     const bill = await withRetry(() => db.$transaction(async (tx) => {
       await guardGroup(tx, groupId, { currency: input.currency ?? group.currency, actorId, allowClosed: true });
@@ -299,123 +301,124 @@ async function billCommandOnce(groupId: string, actorId: string, billId: string,
     return { ok: true, id: billId }; // (its Activity line was written above)
   } else if (command === "pause") {
     // Nothing is charged now: the days so far are added with the monthly bill on the 1st (see periodsDue).
-    if (!bill.paused) {
-      const from = await cutAt(bill, now);
-      await opts.afterRead?.();
-      try {
-        const claimed = await db.$transaction(async (tx) => {
-          await requireActorNow(tx, groupId, actorId, { settling: "refuse" });
-          const done = await tx.bill.updateMany({ where: { id: billId, deletedAt: null, paused: false, prepaid: bill.prepaid }, data: { paused: true, pausedAt: from } });
-          return done.count === 1;
-        });
-        if (!claimed) return { ok: false, error: CHANGED_NOW(bill.name) };
-      } catch (err) {
-        const refused = refusal(err);
-        if (refused) return refused;
-        throw err;
-      }
-      const words = bill.nature === "daily" ? await stopWordsFor(billId, now) : null;
-      await logEvent(db, { groupId, actorId, kind: "bill_changed", text: `paused ${bill.name}`, ...(words ? { details: [words.words.pausedNote] } : {}) });
-      return { ok: true, id: billId };
-    }
-  } else if (command === "resume") {
-    if (isStopped(bill)) return { ok: false, error: STOPPED_RESUME(bill.name) };
-    // What came round while it was paused isn't charged afterwards: a monthly
-    // bill skips the months it fell due in; a daily one counts those days as not come.
-    const today = dayKey(now, bill.tz);
-    const from = bill.pausedAt ? dayKey(bill.pausedAt, bill.tz) : "";
+    // Already paused (a double tap, or a second phone): nothing to change and nothing to write.
+    if (bill.paused) return { ok: true, id: billId };
+    const from = await cutAt(bill, now);
+    const words = bill.nature === "daily" ? await stopWordsFor(billId, now) : null; // worked out as the pause would cut it
     await opts.afterRead?.();
-    let claimed: boolean;
     try {
-    claimed = await db.$transaction(async (tx) => {
-      await requireActorNow(tx, groupId, actorId, { settling: "refuse" }); // first: nothing below is written for someone removed or settling
-      // Only if the bill is still exactly as it was read (a stop or a second start-again in the gap changes it once).
-      const mine = await tx.bill.updateMany({ where: { id: billId, deletedAt: null, paused: true, pausedAt: bill.pausedAt, endMonth: "" }, data: { paused: false, pausedAt: null } });
-      if (mine.count !== 1) return false;
-      let missed = (await tx.bill.findUnique({ where: { id: billId }, select: { missed: true } }))?.missed ?? bill.missed;
-      if (bill.nature === "daily") {
-        // The days from the pause to today count as not come, for last month and this month; and for the pause month too if its bill is
-        // still waiting (the pause cut those days from it, and with the pause day gone they have to be written down).
-        const months = [addMonths(today.slice(0, 7), -1), today.slice(0, 7)];
-        const pauseMonth = from.slice(0, 7);
-        if (from && !months.includes(pauseMonth) && (await tx.billRun.findUnique({ where: { billId_period: { billId, period: pauseMonth } }, select: { status: true } }))?.status === "waiting") months.unshift(pauseMonth);
-        if (from) for (const p of months) missed = addMissed(missed, p, daysInRange(p, from, today));
-      } else {
-        for (const period of periodsDue({ ...bill, paused: false }, now)) {
-          if (from && dueKey(period, bill.day >= 31 ? "last" : bill.day) < from) continue;
-          await tx.billRun.upsert({ where: { billId_period: { billId, period } }, create: { billId, period, status: "skipped", reason: "paused" }, update: {} });
+      const claimed = await db.$transaction(async (tx) => {
+        await requireActorNow(tx, groupId, actorId, { settling: "refuse" });
+        const done = await tx.bill.updateMany({ where: { id: billId, deletedAt: null, paused: false, prepaid: bill.prepaid }, data: { paused: true, pausedAt: from } });
+        if (done.count !== 1) {
+          // Someone paused it (or stopped it) in the gap: paused already is a quiet success; anything else changed under us.
+          const now2 = await tx.bill.findFirst({ where: { id: billId, deletedAt: null }, select: { paused: true } });
+          return now2?.paused ? ("already" as const) : ("changed" as const);
         }
-      }
-      await tx.bill.update({ where: { id: billId }, data: { missed } });
-      return true;
-    });
+        // The history line is written in this same step (a refusal writes none).
+        await logEvent(tx, { groupId, actorId, kind: "bill_changed", text: `paused ${bill.name}`, ...(words ? { details: [words.words.pausedNote] } : {}) });
+        return "ok" as const;
+      });
+      if (claimed === "changed") return { ok: false, error: CHANGED_NOW(bill.name) };
     } catch (err) {
       const refused = refusal(err);
       if (refused) return refused;
       throw err;
     }
-    if (!claimed) return { ok: false, error: CHANGED_NOW(bill.name) };
+    return { ok: true, id: billId };
+  } else if (command === "resume") {
+    if (isStopped(bill)) return { ok: false, error: STOPPED_RESUME(bill.name) };
+    // Already running (a double tap, or a second phone): nothing to change and nothing to write.
+    if (!bill.paused) return { ok: true, id: billId };
+    // What came round while it was paused isn't charged afterwards: a monthly
+    // bill skips the months it fell due in; a daily one counts those days as not come.
+    const today = dayKey(now, bill.tz);
+    const from = bill.pausedAt ? dayKey(bill.pausedAt, bill.tz) : "";
+    await opts.afterRead?.();
+    let claimed: "ok" | "already" | "changed";
+    try {
+      claimed = await db.$transaction(async (tx) => {
+        await requireActorNow(tx, groupId, actorId, { settling: "refuse" }); // first: nothing below is written for someone removed or settling
+        // Only if the bill is still exactly as it was read (a stop or a second start-again in the gap changes it once).
+        const mine = await tx.bill.updateMany({ where: { id: billId, deletedAt: null, paused: true, pausedAt: bill.pausedAt, endMonth: "" }, data: { paused: false, pausedAt: null } });
+        if (mine.count !== 1) {
+          const now2 = await tx.bill.findFirst({ where: { id: billId, deletedAt: null }, select: { paused: true, endMonth: true } });
+          return now2 && !now2.paused && !now2.endMonth ? ("already" as const) : ("changed" as const); // someone started it again first: quiet
+        }
+        let missed = (await tx.bill.findUnique({ where: { id: billId }, select: { missed: true } }))?.missed ?? bill.missed;
+        if (bill.nature === "daily") {
+          // The days from the pause to today count as not come, for last month and this month; and for the pause month too if its bill is
+          // still waiting (the pause cut those days from it, and with the pause day gone they have to be written down).
+          const months = [addMonths(today.slice(0, 7), -1), today.slice(0, 7)];
+          const pauseMonth = from.slice(0, 7);
+          if (from && !months.includes(pauseMonth) && (await tx.billRun.findUnique({ where: { billId_period: { billId, period: pauseMonth } }, select: { status: true } }))?.status === "waiting") months.unshift(pauseMonth);
+          if (from) for (const p of months) missed = addMissed(missed, p, daysInRange(p, from, today));
+        } else {
+          for (const period of periodsDue({ ...bill, paused: false }, now)) {
+            if (from && dueKey(period, bill.day >= 31 ? "last" : bill.day) < from) continue;
+            await tx.billRun.upsert({ where: { billId_period: { billId, period } }, create: { billId, period, status: "skipped", reason: "paused" }, update: {} });
+          }
+        }
+        await tx.bill.update({ where: { id: billId }, data: { missed } });
+        await logEvent(tx, { groupId, actorId, kind: "bill_changed", text: `started ${bill.name} again` });
+        return "ok" as const;
+      });
+    } catch (err) {
+      const refused = refusal(err);
+      if (refused) return refused;
+      throw err;
+    }
+    if (claimed === "changed") return { ok: false, error: CHANGED_NOW(bill.name) };
+    return { ok: true, id: billId };
   } else if (command === "stop") {
     // A stop is a pause with an end month: nothing is charged now, and the bill goes once nothing is left to add (finishStoppedBill).
-    if (!isStopped(bill)) {
-      // A paused daily bill with no pause day has no days to add (writing "now" would make the paused days chargeable). It becomes stopped
-      // as it is, and goes at once unless an earlier month is still waiting: then it stays until that month is added or skipped.
-      if (bill.paused && !bill.pausedAt && bill.nature === "daily") {
-        await opts.afterRead?.();
-        try {
-          const ended = await db.$transaction(async (tx) => {
-            await requireActorNow(tx, groupId, actorId, { settling: "refuse" });
-            const hit = await tx.bill.updateMany({ where: { id: billId, deletedAt: null, paused: true, pausedAt: null, endMonth: "" }, data: { endMonth: dayKey(now, bill.tz || DEFAULT_TIME_ZONE).slice(0, 7) } });
-            return hit.count === 1;
-          });
-          if (!ended) return { ok: false, error: CHANGED_NOW(bill.name) };
-        } catch (err) {
-          const refused = refusal(err);
-          if (refused) return refused;
-          throw err;
+    // Already stopped (a double tap, or a second phone): nothing to change and nothing to write.
+    if (isStopped(bill)) return { ok: true, id: billId };
+    // A paused daily bill with no pause day has no days to add (writing "now" would make the paused days chargeable). It becomes stopped
+    // as it is, and goes at once unless an earlier month is still waiting: then it stays until that month is added or skipped.
+    const noDay = bill.paused && !bill.pausedAt && bill.nature === "daily";
+    const at = bill.pausedAt ?? (await cutAt(bill, now));
+    const words = !noDay && bill.nature === "daily" ? await stopWordsFor(billId, now) : null;
+    await opts.afterRead?.();
+    try {
+      const claimed = await db.$transaction(async (tx) => {
+        await requireActorNow(tx, groupId, actorId, { settling: "refuse" });
+        const done = noDay
+          ? await tx.bill.updateMany({ where: { id: billId, deletedAt: null, paused: true, pausedAt: null, endMonth: "" }, data: { endMonth: dayKey(now, bill.tz || DEFAULT_TIME_ZONE).slice(0, 7) } })
+          : await tx.bill.updateMany({
+              where: { id: billId, deletedAt: null, paused: bill.paused, pausedAt: bill.pausedAt, endMonth: "", prepaid: bill.prepaid },
+              data: { paused: true, pausedAt: at, endMonth: dayKey(at, bill.tz || DEFAULT_TIME_ZONE).slice(0, 7) },
+            });
+        if (done.count !== 1) {
+          const now2 = await tx.bill.findFirst({ where: { id: billId, deletedAt: null }, select: { endMonth: true } });
+          return now2?.endMonth ? ("already" as const) : ("changed" as const); // someone stopped it first: quiet
         }
-        await logEvent(db, { groupId, actorId, kind: "bill_changed", text: `stopped ${bill.name}` });
-        await finishStoppedBill(billId, now);
-        return { ok: true, id: billId };
-      }
-      const at = bill.pausedAt ?? (await cutAt(bill, now));
-      await opts.afterRead?.();
-      try {
-        const claimed = await db.$transaction(async (tx) => {
-          await requireActorNow(tx, groupId, actorId, { settling: "refuse" });
-          const done = await tx.bill.updateMany({
-            where: { id: billId, deletedAt: null, paused: bill.paused, pausedAt: bill.pausedAt, endMonth: "", prepaid: bill.prepaid },
-            data: { paused: true, pausedAt: at, endMonth: dayKey(at, bill.tz || DEFAULT_TIME_ZONE).slice(0, 7) },
-          });
-          return done.count === 1;
-        });
-        if (!claimed) return { ok: false, error: CHANGED_NOW(bill.name) };
-      } catch (err) {
-        const refused = refusal(err);
-        if (refused) return refused;
-        throw err;
-      }
-      const words = bill.nature === "daily" ? await stopWordsFor(billId, now) : null;
-      await logEvent(db, { groupId, actorId, kind: "bill_changed", text: `stopped ${bill.name}`, ...(words ? { details: [words.words.stoppedNote] } : {}) });
-      await finishStoppedBill(billId, now);
-      return { ok: true, id: billId };
+        await logEvent(tx, { groupId, actorId, kind: "bill_changed", text: `stopped ${bill.name}`, ...(words ? { details: [words.words.stoppedNote] } : {}) });
+        return "ok" as const;
+      });
+      if (claimed === "changed") return { ok: false, error: CHANGED_NOW(bill.name) };
+      if (claimed === "ok") await finishStoppedBill(billId, now);
+    } catch (err) {
+      const refused = refusal(err);
+      if (refused) return refused;
+      throw err;
     }
-    return { ok: true, id: billId }; // already stopped: nothing to do
+    return { ok: true, id: billId };
   } else return { ok: false, error: "Unknown action." };
-  const text = { skip: `skipped ${bill.name} this time`, pause: `paused ${bill.name}`, resume: `started ${bill.name} again`, stop: `stopped ${bill.name}` }[command]!;
-  await logEvent(db, { groupId, actorId, kind: "bill_changed", text });
-  return { ok: true, id: billId };
 }
 
 // Daily bill calendar: set a day to "didn't come" (missed: true) or "came after all" (missed: false). The request says what it wants, not
 // "flip it", so the same request sent twice (a double tap, a resend) gives the same answer. A day already in that state saves nothing.
-export async function setMissedDayFor(groupId: string, actorId: string, billId: string, period: string, day: number, missed: boolean, opts: { afterRead?: () => Promise<void> } = {}): Promise<Result> {
+export async function setMissedDayFor(groupId: string, actorId: string, billId: string, period: string, day: number, missed: boolean, opts: { afterRead?: () => Promise<void>; now?: Date } = {}): Promise<Result> {
   const bill = await db.bill.findFirst({ where: { id: billId, groupId, deletedAt: null, nature: "daily" }, include: { group: { include: { members: true } } } });
   if (!bill) return { ok: false, error: "That bill no longer exists." };
   if (!bill.group.members.some((m) => m.id === actorId && !m.leftAt)) return { ok: false, error: "Only people in this group can change bills." };
   const noSettling = await settlingSelfRefusal(db, groupId, actorId);
   if (noSettling) return { ok: false, error: noSettling };
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period) || !Number.isInteger(day) || day < 1 || day > daysInMonth(period)) return { ok: false, error: "That day isn’t valid." };
+  // Only a month the bill can have: from the month it started up to this month (by the bill's own time zone). A made-up future month
+  // would push real months out of the three kept.
+  if (period < bill.startMonth || period > dayKey(opts.now ?? new Date(), bill.tz || DEFAULT_TIME_ZONE).slice(0, 7)) return { ok: false, error: "That day isn’t valid." };
   await opts.afterRead?.();
   // Compare and set: the new list is written only if the bill's list is still the one it was worked out from, and the
   // month still isn't added. If another tap got in first (a second phone, a double tap), read again and apply this

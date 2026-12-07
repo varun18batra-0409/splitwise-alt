@@ -29,6 +29,11 @@ vi.mock("react", async (orig) => ({ ...(await orig<typeof import("react")>()), c
 const { db } = await import("@/lib/db");
 const { eraseGroups } = await import("@/lib/purge");
 const { moveOut, moveBackInFor } = await import("@/lib/home/moving-db");
+const { saveBillFor } = await import("@/lib/home/bill-setup");
+const { saveBudgetsFor } = await import("@/lib/home/budgets-db");
+const { BUDGET_CATEGORIES } = await import("@/lib/home/budgets");
+const { setTripDates, updateSharing } = await import("@/lib/group-setup");
+const { saveAllSettings } = await import("@/lib/settings-save");
 const { runBillsForGroup } = await import("@/lib/home/bills-db");
 const { billCommand, setMissedDayFor, saveSettleRulesFor } = await import("@/lib/home/bill-setup");
 const { parseMissedChoice, setMissed } = await import("@/lib/home/bills");
@@ -56,6 +61,7 @@ const key = () => `r4-${stamp}-${++n}-abcdefgh`;
 const LAST = "2026-11-10T12:00:00.000Z";
 const shareMap = (e: { shares: { memberId: string; amount: number }[] }) => Object.fromEntries(e.shares.map((s) => [s.memberId, s.amount]));
 const GONE = "You're no longer in this group, so nothing was saved.";
+const DEC = at("2026-12-10"); // "today" for the December calendar tests (a month can only be marked up to this month)
 
 type Opts = { milk?: boolean; rent?: boolean };
 // A flat of A, B and C. Start of Nov as in the story. `rent` / `milk` switch the two bills on.
@@ -240,7 +246,7 @@ describe("L02: the person is checked again inside the save", () => {
     const f = await flat("rest-race");
     const events = await f.events();
     const bill = await f.bill(f.milkBillId);
-    expect(await setMissedDayFor(f.gid, f.c, f.milkBillId, "2026-12", 2, true, { afterRead: removeInGap(f, f.c) })).toEqual({ ok: false, error: GONE });
+    expect(await setMissedDayFor(f.gid, f.c, f.milkBillId, "2026-12", 2, true, { afterRead: removeInGap(f, f.c), now: DEC })).toEqual({ ok: false, error: GONE });
     expect((await f.bill(f.milkBillId)).missed).toBe(bill.missed);
 
     const g = await flat("rules-race");
@@ -276,7 +282,7 @@ describe("L02: the person is checked again inside the save", () => {
 
     const h = await flat("settle-gap-missed");
     const missed = (await h.bill(h.milkBillId)).missed;
-    expect(await setMissedDayFor(h.gid, h.b, h.milkBillId, "2026-12", 2, true, { afterRead: settleInGap(h, h.b) })).toEqual({ ok: false, error: SETTLING_SELF });
+    expect(await setMissedDayFor(h.gid, h.b, h.milkBillId, "2026-12", 2, true, { afterRead: settleInGap(h, h.b), now: DEC })).toEqual({ ok: false, error: SETTLING_SELF });
     expect((await h.bill(h.milkBillId)).missed).toBe(missed);
     expect(await f.events()).toBe(events + 2); // only the two seeded lines of the first group
   });
@@ -286,30 +292,30 @@ describe("L03: the calendar saves an explicit choice", () => {
   it("R07 the same missed request twice: both succeed and the day stays missed", async () => {
     const f = await flat("missed-replay");
     expect((await f.bill(f.milkBillId)).missed).toBe("{}");
-    expect((await setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 2, true)).ok).toBe(true);
+    expect((await setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 2, true, { now: DEC })).ok).toBe(true);
     expect((await f.bill(f.milkBillId)).missed).toBe(JSON.stringify({ "2026-12": [2] }));
-    expect((await setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 2, true)).ok).toBe(true);
+    expect((await setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 2, true, { now: DEC })).ok).toBe(true);
     expect(JSON.parse((await f.bill(f.milkBillId)).missed)).toEqual({ "2026-12": [2] });
   });
 
   it("R08 two people at once: the same day stays missed; different days both stay; a later 'came' clears one", async () => {
     const f = await flat("same-day-two-people");
-    const out = await Promise.all([setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 2, true), setMissedDayFor(f.gid, f.b, f.milkBillId, "2026-12", 2, true)]);
+    const out = await Promise.all([setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 2, true, { now: DEC }), setMissedDayFor(f.gid, f.b, f.milkBillId, "2026-12", 2, true, { now: DEC })]);
     expect(out.every((x) => x.ok)).toBe(true);
     expect(JSON.parse((await f.bill(f.milkBillId)).missed)["2026-12"]).toEqual([2]);
-    const two = await Promise.all([setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 2, true), setMissedDayFor(f.gid, f.b, f.milkBillId, "2026-12", 3, true)]);
+    const two = await Promise.all([setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 2, true, { now: DEC }), setMissedDayFor(f.gid, f.b, f.milkBillId, "2026-12", 3, true, { now: DEC })]);
     expect(two.every((x) => x.ok)).toBe(true);
     expect(JSON.parse((await f.bill(f.milkBillId)).missed)["2026-12"]).toEqual([2, 3]);
-    expect((await setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 2, false)).ok).toBe(true);
+    expect((await setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 2, false, { now: DEC })).ok).toBe(true);
     expect(JSON.parse((await f.bill(f.milkBillId)).missed)["2026-12"]).toEqual([3]);
   });
 
   it("the locks stay: an added month, and a day outside the month", async () => {
     const f = await flat("locks");
-    expect(await setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 32, true)).toEqual({ ok: false, error: "That day isn’t valid." });
-    expect(await setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 0, true)).toEqual({ ok: false, error: "That day isn’t valid." });
+    expect(await setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 32, true, { now: DEC })).toEqual({ ok: false, error: "That day isn’t valid." });
+    expect(await setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 0, true, { now: DEC })).toEqual({ ok: false, error: "That day isn’t valid." });
     await db.billRun.create({ data: { billId: f.milkBillId, period: "2026-12", status: "added" } });
-    expect(await setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 2, true)).toEqual({ ok: false, error: "That month has already been added." });
+    expect(await setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 2, true, { now: DEC })).toEqual({ ok: false, error: "That month has already been added." });
     expect((await f.bill(f.milkBillId)).missed).toBe("{}");
   });
 
@@ -335,8 +341,8 @@ describe("L03: the calendar saves an explicit choice", () => {
     await runBillsForGroup(f.gid, at("2026-12-01"));
     expect(await f.nets()).toEqual([740_000, -280_000, -460_000]);
     // Mark Dec day 2 twice (a double tap). 1 Jan: Dec milk 30 x 6,000 = 180,000, 60,000 each.
-    await setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 2, true);
-    await setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 2, true);
+    await setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 2, true, { now: DEC });
+    await setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 2, true, { now: DEC });
     await runBillsForGroup(f.gid, at("2027-01-01"));
     expect(await f.nets()).toEqual([680_000, -160_000, -520_000]);
     // B pays A 160,000 and C pays A 520,000: everyone at 0.
@@ -350,8 +356,8 @@ describe("L03: the calendar saves an explicit choice", () => {
     const f = await flat("milk-money-two", { rent: false });
     await runBillsForGroup(f.gid, at("2026-12-01"));
     expect(await f.nets()).toEqual([740_000, -280_000, -460_000]);
-    await setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 2, true);
-    await setMissedDayFor(f.gid, f.b, f.milkBillId, "2026-12", 3, true);
+    await setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 2, true, { now: DEC });
+    await setMissedDayFor(f.gid, f.b, f.milkBillId, "2026-12", 3, true, { now: DEC });
     await runBillsForGroup(f.gid, at("2027-01-01"));
     // A 740,000 - 58,000 = 682,000; B -280,000 + 116,000 = -164,000; C -460,000 - 58,000 = -518,000; sum 0.
     expect(await f.nets()).toEqual([682_000, -164_000, -518_000]);
@@ -520,5 +526,146 @@ describe("L06: a big jump is refused in words, and nothing is written", () => {
     const fastFree = keepSquareAtZero(input);
     expect(fastFree).toEqual(keepSquareAtZeroReference(input));
     expect(fastFree?.moved.payments.p).toBe(2_000_000); // 8,000,000 -> 10,000,000, against a limit of 80,000
+  });
+});
+
+// ---------- Audit findings ----------
+
+describe("A1: a settling person can't change the type or the shares", () => {
+  it("C (settling) posts type=other: refused in every path, type still home, C still settling; a full member can", async () => {
+    const f = await flat("sharing-settling", { rent: false, milk: false });
+    await toSettlingNoRent(f);
+    const text = { ok: false as const, error: SETTLING_SELF };
+    expect(await updateSharing(f.gid, f.c, { type: "other", weights: {} })).toEqual(text);
+    expect(await updateSharing(f.gid, f.c, { type: "other", weights: {} }, { dryRun: true })).toEqual(text);
+    expect(await saveAllSettings(f.gid, f.c, { sharing: { type: "other", weights: {} } }, "2026-12-07")).toMatchObject(text);
+    // Shares too (a weight changed, type kept).
+    expect(await updateSharing(f.gid, f.c, { type: "home", weights: { [f.a]: "2" } })).toEqual(text);
+    expect((await f.group()).type).toBe("home");
+    expect([...(await settlingIn(db, f.gid)).keys()]).toEqual([f.c]);
+    // Brought back as settling in the gap: refused inside the write.
+    const g = await flat("sharing-gap", { rent: false, milk: false });
+    const gap = await updateSharing(g.gid, g.b, { type: "other", weights: {} }, { afterRead: settleInGap(g, g.b) });
+    expect(gap).toEqual(text);
+    expect((await g.group()).type).toBe("home");
+    // A full member can still change it.
+    expect(await updateSharing(f.gid, f.a, { type: "other", weights: {} })).toMatchObject({ ok: true });
+    expect((await f.group()).type).toBe("other");
+  });
+});
+// C settling up only, without the rent/milk of the full story (a seeded bring-back line, the way the app writes it).
+async function toSettlingNoRent(f: Flat) {
+  await seedSettling(f.gid, f.a, f.c);
+  expect([...(await settlingIn(db, f.gid)).keys()]).toEqual([f.c]);
+}
+
+describe("A2/A3: Pause, Start again and Stop are one step, and a repeat is quiet", () => {
+  const lines = (f: Flat, word: string) => db.groupEvent.count({ where: { groupId: f.gid, kind: "bill_changed", text: { contains: word } } });
+  it("a second Pause writes nothing: one 'paused Milk' line", async () => {
+    const f = await flat("pause-twice");
+    expect(await billCommand(f.gid, f.a, f.milkBillId, "pause", at("2026-11-20"))).toEqual({ ok: true, id: f.milkBillId });
+    const events = await f.events();
+    const pausedAt = (await f.bill(f.milkBillId)).pausedAt;
+    expect(await billCommand(f.gid, f.b, f.milkBillId, "pause", at("2026-11-22"))).toEqual({ ok: true, id: f.milkBillId });
+    expect(await f.events()).toBe(events);
+    expect((await f.bill(f.milkBillId)).pausedAt).toEqual(pausedAt);
+    expect(await lines(f, "paused Milk")).toBe(1);
+  });
+  it("a second Start again is a quiet success, not 'changed just now'", async () => {
+    const f = await flat("resume-twice");
+    await billCommand(f.gid, f.a, f.milkBillId, "pause", at("2026-11-20"));
+    expect((await billCommand(f.gid, f.a, f.milkBillId, "resume", at("2026-11-25"))).ok).toBe(true);
+    const events = await f.events();
+    const missed = (await f.bill(f.milkBillId)).missed;
+    expect(await billCommand(f.gid, f.b, f.milkBillId, "resume", at("2026-11-25"))).toEqual({ ok: true, id: f.milkBillId });
+    expect(await f.events()).toBe(events);
+    expect((await f.bill(f.milkBillId)).missed).toBe(missed);
+    expect(await lines(f, "started Milk again")).toBe(1);
+    // Start again on a bill that never was paused: also quiet.
+    expect(await billCommand(f.gid, f.a, f.milkBillId, "resume", at("2026-11-26"))).toEqual({ ok: true, id: f.milkBillId });
+    expect(await lines(f, "started Milk again")).toBe(1);
+  });
+  it("a second Stop writes nothing; the line is written with the change (one 'stopped Milk')", async () => {
+    const f = await flat("stop-twice");
+    expect((await billCommand(f.gid, f.a, f.milkBillId, "stop", at("2026-11-20"))).ok).toBe(true);
+    const events = await f.events();
+    expect(await billCommand(f.gid, f.b, f.milkBillId, "stop", at("2026-11-21"))).toEqual({ ok: true, id: f.milkBillId });
+    expect(await f.events()).toBe(events);
+    expect(await lines(f, "stopped Milk")).toBe(1);
+  });
+  it("a Pause that finds the bill paused in the gap is quiet and writes no second line", async () => {
+    const f = await flat("pause-gap");
+    const r = await billCommand(f.gid, f.a, f.milkBillId, "pause", at("2026-11-20"), { afterRead: async () => void (await billCommand(f.gid, f.b, f.milkBillId, "pause", at("2026-11-20"))) });
+    expect(r).toEqual({ ok: true, id: f.milkBillId });
+    expect(await lines(f, "paused Milk")).toBe(1);
+  });
+});
+
+describe("A4: a missed day can only be marked in a month the bill can have", () => {
+  it("2099-01 and a month before the bill started are refused; December's marks stay; Dec milk is 29 x 6,000 = 174,000", async () => {
+    const f = await flat("period-limit", { rent: false });
+    await runBillsForGroup(f.gid, at("2026-12-01")); // Nov milk: A +740,000, B -280,000, C -460,000
+    expect(await f.nets()).toEqual([740_000, -280_000, -460_000]);
+    expect((await setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 2, true, { now: DEC })).ok).toBe(true);
+    expect((await setMissedDayFor(f.gid, f.a, f.milkBillId, "2026-12", 3, true, { now: DEC })).ok).toBe(true);
+    const invalid = { ok: false, error: "That day isn’t valid." };
+    for (const period of ["2099-01", "2099-02", "2099-03", "2027-01", "2026-10"]) {
+      expect(await setMissedDayFor(f.gid, f.a, f.milkBillId, period, 5, true, { now: DEC })).toEqual(invalid);
+    }
+    expect(JSON.parse((await f.bill(f.milkBillId)).missed)).toEqual({ "2026-12": [2, 3] });
+    await runBillsForGroup(f.gid, at("2027-01-01"));
+    // A 740,000 - 58,000, B -280,000 + 116,000, C -460,000 - 58,000.
+    expect(await f.nets()).toEqual([682_000, -164_000, -518_000]);
+  });
+});
+
+describe("A5: removed in the gap, for the other saves", () => {
+  it("saveBillFor (edit and new, with a request key): refused, no bill change, no key used", async () => {
+    const f = await flat("bill-gap");
+    const input = { template: "other", name: "Gas", nature: "fixed", amount: "500", day: "5", payer: f.a, split: "group", ids: [] as string[] };
+    const bills = await db.bill.count({ where: { groupId: f.gid } });
+    const events = await f.events();
+    const k = key();
+    const added = await saveBillFor(f.gid, f.c, { ...input, key: k }, at("2026-12-02"), { afterRead: removeInGap(f, f.c) });
+    expect(added).toEqual({ ok: false, error: GONE });
+    expect(await db.bill.count({ where: { groupId: f.gid } })).toBe(bills);
+    expect(await db.requestKey.count({ where: { key: k } })).toBe(0);
+    expect(await f.events()).toBe(events);
+
+    const g = await flat("bill-gap-edit");
+    const before = await g.bill(g.rentBillId);
+    const edited = await saveBillFor(g.gid, g.c, { ...input, billId: g.rentBillId, name: "Rent", amount: "20000", day: "1", payer: g.a }, at("2026-12-02"), { afterRead: removeInGap(g, g.c) });
+    expect(edited).toEqual({ ok: false, error: GONE });
+    expect((await g.bill(g.rentBillId)).amount).toBe(before.amount);
+  });
+
+  it("saveBudgetsFor: refused, nothing saved", async () => {
+    const f = await flat("budget-gap");
+    const events = await f.events();
+    const r = await saveBudgetsFor(f.gid, f.c, { [BUDGET_CATEGORIES[0]]: "5000" }, { afterRead: removeInGap(f, f.c) });
+    expect(r).toEqual({ ok: false, error: GONE });
+    expect(await db.budget.count({ where: { groupId: f.gid } })).toBe(0);
+    expect(await f.events()).toBe(events);
+  });
+
+  it("setTripDates and updateSharing: refused, group unchanged", async () => {
+    const tag = Math.random().toString(36).slice(2, 7);
+    const trip = await db.group.create({ data: { name: `Trip ${tag}`, type: "trip", currency: "INR", inviteCode: `r4-trip-${tag}-${stamp}`, members: { create: [{ name: "Asha", createdAt: new Date(2026, 0, 1) }, { name: "Ravi", createdAt: new Date(2026, 0, 2) }] } }, include: { members: true } });
+    groupIds.push(trip.id);
+    const [asha, ravi] = [trip.members.find((m) => m.name === "Asha")!.id, trip.members.find((m) => m.name === "Ravi")!.id];
+    const removeRavi = async () => void (await db.member.update({ where: { id: ravi }, data: { leftAt: at("2026-12-02"), removedAt: at("2026-12-02"), removedById: asha } }));
+    expect(await setTripDates(trip.id, ravi, "2026-12-20", "2026-12-25", "2026-12-07", { afterRead: removeRavi })).toEqual({ ok: false, error: GONE });
+    expect((await db.group.findUniqueOrThrow({ where: { id: trip.id } })).tripStart).toBe("");
+    const f = await flat("sharing-removed", { rent: false, milk: false });
+    expect(await updateSharing(f.gid, f.c, { type: "other", weights: {} }, { afterRead: removeInGap(f, f.c) })).toEqual({ ok: false, error: GONE });
+    expect((await f.group()).type).toBe("home");
+  });
+
+  it("the one Settings save: removed (a row with removedAt only) as the write begins: refused, nothing changed", async () => {
+    const f = await flat("settings-gap", { rent: false, milk: false });
+    const before = await f.group();
+    const r = await saveAllSettings(f.gid, f.c, { name: "Renamed in a hurry" }, "2026-12-07", { afterRead: async () => void (await db.member.update({ where: { id: f.c }, data: { removedAt: at("2026-12-02"), removedById: f.a } })) });
+    expect(r).toMatchObject({ ok: false, error: GONE });
+    expect((await f.group()).name).toBe(before.name);
   });
 });

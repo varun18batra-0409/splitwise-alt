@@ -148,7 +148,8 @@ async function prepared(name: string, run: () => Promise<void>): Promise<boolean
 // A picture of the offline page or a Next error page is a picture of a failure, never of the screen: the run says so and ends with a failure.
 // (Screens that are meant to say "not found", like a gone link, are named so here.)
 const MEANT_TO_BE_GONE = /gone|not-found|404/;
-async function assertRealScreen(p: Page, name: string, marker?: string) {
+// A sign-in or private-page landing is also not the screen, unless the shot asked for that page (or says `allowAuth`).
+async function assertRealScreen(p: Page, name: string, marker?: string, o: { path?: string; allowAuth?: boolean } = {}) {
   const bad = await p.evaluate(() => {
     const t = document.body?.innerText ?? "";
     if (/You[’']re offline/.test(t)) return "the offline page";
@@ -159,6 +160,11 @@ async function assertRealScreen(p: Page, name: string, marker?: string) {
   if (bad && !(bad === "a not-found page" && MEANT_TO_BE_GONE.test(name))) {
     process.exitCode = 1;
     throw new Error(`${name}: the page showed ${bad}, not the screen`);
+  }
+  const auth = /^\/(signin|private)(\/|\?|$)/;
+  if (!o.allowAuth && !auth.test(o.path ?? "") && auth.test(new URL(p.url()).pathname)) {
+    process.exitCode = 1;
+    throw new Error(`${name}: landed on ${new URL(p.url()).pathname}, not the screen`);
   }
   if (marker && !(await p.locator(marker).count())) {
     process.exitCode = 1;
@@ -179,12 +185,13 @@ async function assertToolRowClear(p: Page, name: string) {
   }
 }
 
-async function shot(name: string, path: string, prepare?: (p: Page) => Promise<void>, fullPage = true, marker?: string) {
+async function shot(name: string, path: string, prepare?: (p: Page) => Promise<void>, fullPage = true, marker?: string, allowAuth = false) {
   try {
     await gotoQuiet(page, base + path, hosted);
     await page.waitForTimeout(900); // let the bar animation finish
-    await assertRealScreen(page, name, marker);
+    await assertRealScreen(page, name, marker, { path, allowAuth });
     if (prepare && !(await prepared(name, () => prepare(page)))) return;
+    await assertRealScreen(page, name, marker, { path, allowAuth }); // and again: the preparation must not have left the screen either
     await fullShot(page, `${out}/${name}.png`, fullPage);
     console.log("✓", name);
   } catch (e) {
@@ -499,7 +506,7 @@ if (!desktop && !hosted) {
       return "";
     });
     if (spill) { process.exitCode = 1; throw new Error(`LN-settle-200: ${spill}`); }
-  }, false);
+  }, false, "[data-settle-card]");
   const db = patient((await import("../src/lib/db")).db);
   const acct = await db.account.create({ data: { email: `shots-ln-${Date.now()}@uat.loopin.test`, name: "Varun" } });
   await context.addCookies([{ name: SESSION_COOKIE, value: await encodeSession({ m: demo.memberships, a: acct.id, v: 0 }), url: base }]);
@@ -1181,7 +1188,7 @@ if (!hosted) {
         await p.getByRole("textbox", { name: "Your message" }).fill(`${note} Same time next year?`);
         await p.waitForTimeout(1300);
         await assertToolRowClear(p, "n320x640-postcard-note");
-      }, false);
+      }, false, "[data-composer]");
       await page.setViewportSize(screen);
     }
     const onNote = async (p: Page, t: string) => {
@@ -1372,7 +1379,7 @@ if (!hosted) {
           await p.getByRole("textbox", { name: "Your message" }).focus();
           await p.waitForTimeout(900);
           if (w === 320) await assertToolRowClear(p, "b11e-s1-card-message-320");
-        }, false);
+        }, false, "[data-composer]");
         // s2: labelled wax seal rows, and the coffee ring in the empty corner
         await shot(`b11e-s2-wax-seal-${w}`, edw, async (p) => {
           await p.getByRole("tab", { name: "Note" }).click();
@@ -1658,7 +1665,7 @@ if (!hosted) {
   }, false]]);
   // `strict`: the picture is only worth taking if its preparation worked (a screen that never reached the state it should show): a failure is
   // printed as "✗ ... (STRICT)" and makes the whole run end with a failure, instead of quietly saving the wrong screen.
-  const gshots = async (who: { id: string }, list: { name: string; path: string; prepare?: (p: Page) => Promise<void>; full?: boolean; widths?: readonly number[]; strict?: boolean }[]) => {
+  const gshots = async (who: { id: string }, list: { name: string; path: string; prepare?: (p: Page) => Promise<void>; full?: boolean; widths?: readonly number[]; strict?: boolean; marker?: string }[]) => {
     const c = await browser.newContext({ viewport: screen, deviceScaleFactor: desktop ? 1 : 2, ...(ios ? { isMobile: true, hasTouch: true } : {}), colorScheme: "dark", reducedMotion: "reduce", locale: "en-IN", timezoneId: "Asia/Kolkata" });
     await c.addCookies([{ name: SESSION_COOKIE, value: await encodeSession({ m: {}, a: who.id, v: 0 }), url: base }]);
     const p = await c.newPage();
@@ -1669,7 +1676,9 @@ if (!hosted) {
           await p.setViewportSize({ width: w, height: 780 });
           await gotoQuiet(p, base + s.path);
           await p.waitForTimeout(800);
+          await assertRealScreen(p, name, s.marker, { path: s.path });
           if (s.prepare && !(await prepared(name, () => s.prepare!(p)))) continue;
+          await assertRealScreen(p, name, s.marker, { path: s.path });
           await assertMomentPhotosDecoded(p, name);
           await fullShot(p, `${out}/${name}.png`, s.full ?? true);
           console.log("✓", name);
@@ -1825,12 +1834,13 @@ if (!hosted) {
     // The People page with the tag and the "has moved back in" button; then the question asked when the button is tapped (a phone's own
     // confirm box, which a picture can't hold: its words are saved next to the pictures instead).
     await gshots(varu, [
-      { name: "S1-people-settling-only", path: settlePeople, prepare: openRiya, widths: [390, 320], strict: true },
+      { name: "S1-people-settling-only", path: settlePeople, prepare: openRiya, widths: [390, 320], strict: true, marker: "[data-settling-only]" },
       {
         // The picture is People after the question was dismissed (nothing changed); the words asked are checked against the app's own text.
         name: "S2-moved-back-in-after-cancel",
         path: settlePeople,
         strict: true,
+        marker: "[data-settling-only]",
         prepare: async (p) => {
           await openRiya(p);
           let said = "";
@@ -1866,6 +1876,7 @@ if (!hosted) {
         name: "S1b-people-as-settling-viewer",
         path: `/groups/${twoFlat.id}/people`,
         strict: true,
+        marker: "[data-settling-only]",
         prepare: async (p) => {
           await p.locator("[data-settling-only]").first().waitFor({ timeout: 10_000 });
           await p.locator("summary", { has: p.locator("[data-settling-only]") }).first().click();
