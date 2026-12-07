@@ -28,6 +28,16 @@ const REVIEW_PART_PX = 4000;
 // The floating bottom bar sits on top of whatever is at the bottom of the screen, and in a full-page picture it lands in the middle
 // of the page and hides the content under it. Full-page pictures hide it (the bar is still in every normal, one-screen picture).
 const HIDE_NAV = "[data-bottom-nav]{display:none !important}";
+// A page that stops answering (7 Dec: the iPhone engine sat for 2 hours on one screen) fails that screen with a message instead of
+// holding up the whole run.
+async function within<T>(what: string, run: Promise<T>, ms = 20_000): Promise<T> {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([run, new Promise<never>((_, no) => { t = setTimeout(() => no(new Error(`${what}: the page stopped answering for ${ms / 1000}s`)), ms); })]);
+  } finally {
+    clearTimeout(t);
+  }
+}
 async function fullShot(p: Page, path: string, fullPage: boolean) {
   if (!fullPage) return void (await p.screenshot({ path, fullPage }));
   const hide = await p.addStyleTag({ content: HIDE_NAV }).catch(() => null);
@@ -149,16 +159,6 @@ async function prepared(name: string, run: () => Promise<void>): Promise<boolean
 // (Screens that are meant to say "not found", like a gone link, are named so here.)
 const MEANT_TO_BE_GONE = /gone|not-found|404/;
 // A sign-in or private-page landing is also not the screen, unless the shot asked for that page (or says `allowAuth`).
-// A page that stops answering (7 Dec: the iPhone engine sat for 2 hours on one screen) fails that screen with a message instead of
-// holding up the whole run.
-async function within<T>(what: string, run: Promise<T>, ms = 20_000): Promise<T> {
-  let t: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([run, new Promise<never>((_, no) => { t = setTimeout(() => no(new Error(`${what}: the page stopped answering for ${ms / 1000}s`)), ms); })]);
-  } finally {
-    clearTimeout(t);
-  }
-}
 async function assertRealScreen(p: Page, name: string, marker?: string, o: { path?: string; allowAuth?: boolean } = {}) {
   const bad = await within(name, p.evaluate(() => {
     const t = document.body?.innerText ?? "";
