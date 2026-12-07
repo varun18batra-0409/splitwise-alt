@@ -409,6 +409,11 @@ async function billCommandOnce(groupId: string, actorId: string, billId: string,
 
 // Daily bill calendar: set a day to "didn't come" (missed: true) or "came after all" (missed: false). The request says what it wants, not
 // "flip it", so the same request sent twice (a double tap, a resend) gives the same answer. A day already in that state saves nothing.
+// The month it already is somewhere on earth: UTC+14 (Kiritimati) is the furthest ahead of UTC.
+export function latestMonthNow(now: Date): string {
+  return new Date(now.getTime() + 14 * 3_600_000).toISOString().slice(0, 7);
+}
+
 export async function setMissedDayFor(groupId: string, actorId: string, billId: string, period: string, day: number, missed: boolean, opts: { afterRead?: () => Promise<void>; now?: Date } = {}): Promise<Result> {
   const bill = await db.bill.findFirst({ where: { id: billId, groupId, deletedAt: null, nature: "daily" }, include: { group: { include: { members: true } } } });
   if (!bill) return { ok: false, error: "That bill no longer exists." };
@@ -416,9 +421,10 @@ export async function setMissedDayFor(groupId: string, actorId: string, billId: 
   const noSettling = await settlingSelfRefusal(db, groupId, actorId);
   if (noSettling) return { ok: false, error: noSettling };
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period) || !Number.isInteger(day) || day < 1 || day > daysInMonth(period)) return { ok: false, error: "That day isn’t valid." };
-  // Only a month the bill can have: from the month it started up to this month (by the bill's own time zone). A made-up future month
-  // would push real months out of the three kept.
-  if (period < bill.startMonth || period > dayKey(opts.now ?? new Date(), bill.tz || DEFAULT_TIME_ZONE).slice(0, 7)) return { ok: false, error: "That day isn’t valid." };
+  // Only a month the bill can have: from the month it started up to this month. "This month" is the latest month anywhere on earth
+  // right now (UTC+14), so a flatmate east of the bill's time zone who already sees the new month on their calendar isn't refused;
+  // a made-up month further ahead would push real months out of the three kept.
+  if (period < bill.startMonth || period > latestMonthNow(opts.now ?? new Date())) return { ok: false, error: "That day isn’t valid." };
   await opts.afterRead?.();
   // Compare and set: the new list is written only if the bill's list is still the one it was worked out from, and the
   // month still isn't added. If another tap got in first (a second phone, a double tap), read again and apply this

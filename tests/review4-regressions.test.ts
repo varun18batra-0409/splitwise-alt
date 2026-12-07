@@ -35,7 +35,7 @@ const { BUDGET_CATEGORIES } = await import("@/lib/home/budgets");
 const { setTripDates, updateSharing } = await import("@/lib/group-setup");
 const { saveAllSettings } = await import("@/lib/settings-save");
 const { runBillsForGroup } = await import("@/lib/home/bills-db");
-const { billCommand, setMissedDayFor, saveSettleRulesFor } = await import("@/lib/home/bill-setup");
+const { billCommand, setMissedDayFor, saveSettleRulesFor, latestMonthNow } = await import("@/lib/home/bill-setup");
 const { parseMissedChoice, setMissed } = await import("@/lib/home/bills");
 const { rejectPayment } = await import("@/lib/payment-ok");
 const { recordPaymentCore } = await import("@/lib/pay-record");
@@ -616,6 +616,21 @@ describe("A4: a missed day can only be marked in a month the bill can have", () 
     await runBillsForGroup(f.gid, at("2027-01-01"));
     // A 740,000 - 58,000, B -280,000 + 116,000, C -460,000 - 58,000.
     expect(await f.nets()).toEqual([682_000, -164_000, -518_000]);
+  });
+});
+
+describe("A4b: a flatmate east of India who already sees the new month isn't refused", () => {
+  it("latestMonthNow is the month it already is at UTC+14", () => {
+    expect(latestMonthNow(new Date("2026-12-31T09:59:00Z"))).toBe("2026-12"); // 23:59 on 31 Dec at UTC+14
+    expect(latestMonthNow(new Date("2026-12-31T10:00:00Z"))).toBe("2027-01"); // midnight on 1 Jan at UTC+14
+    expect(latestMonthNow(new Date("2027-02-28T10:00:00Z"))).toBe("2027-03");
+  });
+  it("17:30 India time on 31 Dec (00:30 on 1 Jan in Kiritimati): 2 Jan can be marked; Feb 2027 can't", async () => {
+    const f = await flat("east-of-india", { rent: false });
+    const lateDec = new Date("2026-12-31T12:00:00Z");
+    expect((await setMissedDayFor(f.gid, f.a, f.milkBillId, "2027-01", 2, true, { now: lateDec })).ok).toBe(true);
+    expect(await setMissedDayFor(f.gid, f.a, f.milkBillId, "2027-02", 2, true, { now: lateDec })).toEqual({ ok: false, error: "That day isn’t valid." });
+    expect(JSON.parse((await f.bill(f.milkBillId)).missed)["2027-01"]).toEqual([2]);
   });
 });
 
