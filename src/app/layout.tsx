@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { BackHistory } from "@/components/BackHistory";
 import { headers } from "next/headers";
 import localFont from "next/font/local";
 import "./globals.css";
@@ -69,6 +70,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <Splash />
         </div>
         <main className="mx-auto min-h-dvh max-w-md px-5 pb-[calc(8rem+env(safe-area-inset-bottom))] pt-[max(1.5rem,env(safe-area-inset-top))]">{children}</main>
+        <BackHistory />
         <BottomNav />
         <PushSync />
         <TimeZoneSync />
