@@ -1,0 +1,252 @@
+{
+ "timing": {
+  "Home": {
+   "1": {
+    "median": 87,
+    "p95": 95
+   },
+   "10": {
+    "median": 792,
+    "p95": 826
+   },
+   "25": {
+    "median": 1825,
+    "p95": 1860
+   }
+  },
+  "Busy trip: activity": {
+   "1": {
+    "median": 127,
+    "p95": 128
+   },
+   "10": {
+    "median": 1155,
+    "p95": 1203
+   },
+   "25": {
+    "median": 3020,
+    "p95": 3072
+   }
+  },
+  "Busy trip: balances": {
+   "1": {
+    "median": 79,
+    "p95": 83
+   },
+   "10": {
+    "median": 730,
+    "p95": 756
+   },
+   "25": {
+    "median": 1801,
+    "p95": 1855
+   }
+  },
+  "Busy trip (type trip): balances": {
+   "1": {
+    "median": 85,
+    "p95": 86
+   },
+   "10": {
+    "median": 753,
+    "p95": 798
+   },
+   "25": {
+    "median": 1793,
+    "p95": 1856
+   }
+  },
+  "Busy trip: charts": {
+   "1": {
+    "median": 132,
+    "p95": 146
+   },
+   "10": {
+    "median": 1198,
+    "p95": 1204
+   },
+   "25": {
+    "median": 2997,
+    "p95": 3055
+   }
+  },
+  "Busy trip: settle up": {
+   "1": {
+    "median": 40,
+    "p95": 41
+   },
+   "10": {
+    "median": 315,
+    "p95": 329
+   },
+   "25": {
+    "median": 790,
+    "p95": 806
+   }
+  },
+  "Settle across groups": {
+   "1": {
+    "median": 53,
+    "p95": 56
+   },
+   "10": {
+    "median": 497,
+    "p95": 507
+   },
+   "25": {
+    "median": 1194,
+    "p95": 1207
+   }
+  },
+  "Search “Expense 1”": {
+   "1": {
+    "median": 332,
+    "p95": 335
+   },
+   "10": {
+    "median": 3196,
+    "p95": 3287
+   },
+   "25": {
+    "median": 7949,
+    "p95": 8048
+   }
+  },
+  "Alerts": {
+   "1": {
+    "median": 48,
+    "p95": 67
+   },
+   "10": {
+    "median": 432,
+    "p95": 441
+   },
+   "25": {
+    "median": 1118,
+    "p95": 1148
+   }
+  }
+ },
+ "profile": {
+  "Home": {
+   "totalMs": 84,
+   "queries": 42,
+   "rows": 2900,
+   "dbMs": 379,
+   "otherMs": 0,
+   "kb": 133,
+   "slowest": "Payment.groupBy 30 ms (21 rows)",
+   "loopP99": 97.39
+  },
+  "Busy trip: activity": {
+   "totalMs": 123,
+   "queries": 13,
+   "rows": 12563,
+   "dbMs": 87,
+   "otherMs": 36,
+   "kb": 344,
+   "slowest": "Group.findUnique 80 ms (12453 rows)",
+   "loopP99": 92.8
+  },
+  "Busy trip: balances": {
+   "totalMs": 81,
+   "queries": 9,
+   "rows": 2136,
+   "dbMs": 152,
+   "otherMs": 0,
+   "kb": 193,
+   "slowest": "Group.findUnique 48 ms (1583 rows)",
+   "loopP99": 57.84
+  },
+  "Busy trip (type trip): balances": {
+   "totalMs": 80,
+   "queries": 8,
+   "rows": 2084,
+   "dbMs": 149,
+   "otherMs": 0,
+   "kb": 191,
+   "slowest": "Group.findUnique 47 ms (1583 rows)",
+   "loopP99": 57.84
+  },
+  "Busy trip: charts": {
+   "totalMs": 119,
+   "queries": 8,
+   "rows": 12263,
+   "dbMs": 81,
+   "otherMs": 38,
+   "kb": 193,
+   "slowest": "Group.findUnique 73 ms (12153 rows)",
+   "loopP99": 106.36
+  },
+  "Busy trip: settle up": {
+   "totalMs": 36,
+   "queries": 13,
+   "rows": 715,
+   "dbMs": 92,
+   "otherMs": 0,
+   "kb": 91,
+   "slowest": "raw.$queryRaw 17 ms (179 rows)",
+   "loopP99": 50.36
+  },
+  "Settle across groups": {
+   "totalMs": 53,
+   "queries": 21,
+   "rows": 1187,
+   "dbMs": 180,
+   "otherMs": 0,
+   "kb": 222,
+   "slowest": "Payment.groupBy 29 ms (21 rows)",
+   "loopP99": 50.36
+  },
+  "Search “Expense 1”": {
+   "totalMs": 333,
+   "queries": 79,
+   "rows": 31812,
+   "dbMs": 7550,
+   "otherMs": 0,
+   "kb": 435,
+   "slowest": "Expense.findMany 222 ms (1888 rows)",
+   "loopP99": 308.28
+  },
+  "Alerts": {
+   "totalMs": 47,
+   "queries": 17,
+   "rows": 205,
+   "dbMs": 20,
+   "otherMs": 27,
+   "kb": 547,
+   "slowest": "CollectionEntry.findMany 5 ms (0 rows)",
+   "loopP99": 58.95
+  },
+  "Busy trip: balances, with Undo bar": {
+   "totalMs": 79,
+   "queries": 11,
+   "rows": 2138,
+   "dbMs": 151,
+   "otherMs": 0,
+   "kb": 194,
+   "slowest": "Group.findUnique 48 ms (1583 rows)",
+   "loopP99": 53.71
+  },
+  "Trip I left: balances": {
+   "totalMs": 23,
+   "queries": 18,
+   "rows": 607,
+   "dbMs": 24,
+   "otherMs": 0,
+   "kb": 72,
+   "slowest": "Group.findUnique 4 ms (77 rows)",
+   "loopP99": 53.71
+  },
+  "Trip I left: activity": {
+   "totalMs": 47,
+   "queries": 21,
+   "rows": 552,
+   "dbMs": 18,
+   "otherMs": 29,
+   "kb": 487,
+   "slowest": "Group.findUnique 5 ms (382 rows)",
+   "loopP99": 20.94
+  }
+ }
+}
