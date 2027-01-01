@@ -1,5 +1,6 @@
 import { lookCss, touchesOn, waxSeal, wordsAtOf, wordsSizeOf } from "@/lib/postcards/looks";
 import { fitOf, type Fit } from "@/lib/postcards/format";
+import { messageFit } from "@/lib/postcards/fit";
 import { PRINT_PAD, PRINT_PAD_BOTTOM, SCRIM_ALPHA, SCRIM_HEIGHT, bandCqw, bandSide, marginInk, printBox, scrimTop, scrimWanted, titleSizeCqw, wordsOnMargin } from "@/lib/postcards/lettering";
 import { ADDRESS_MIN_SCALE, addressLineScale, handOf, inkColor, paperTones, letteringOf, toneOf, postmarkSvg, printSvg, stampSvg, yearOfPostDate, WAVES_SVG } from "@/lib/postcards/catalog";
 
@@ -145,7 +146,7 @@ export function PostcardBack({ message, hand, stamp, paper, ink = "navy", touche
       <span aria-hidden className="absolute inset-0" style={{ background: `radial-gradient(120% 90% at 0% 0%,${p0},${p1} 70%,${p2})` }} />
       <span className="absolute left-[6%] top-[7%] font-display text-[2.6cqw] uppercase tracking-[0.42em] text-[#6c6455]">Post card</span>
       <span aria-hidden className="absolute bottom-[10%] left-[56%] top-[22%] w-px bg-[#bfb39b]" />
-      <div className="absolute bottom-[8%] left-[6%] top-[19%] w-[47%] overflow-hidden whitespace-pre-line leading-[1.28]" style={{ ...pen, fontSize: `${4.1 * h.size}cqw` }} data-back-message>
+      <div className="absolute bottom-[8%] left-[6%] top-[19%] w-[47%] overflow-hidden whitespace-pre-line leading-[1.28]" style={{ ...pen, fontSize: `${4.1 * h.size * messageFit(message, h.size).scale}cqw` }} data-back-message>
         {message}
         <span className="mt-[0.4em] block">— {from}</span>
       </div>

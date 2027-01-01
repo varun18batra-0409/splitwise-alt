@@ -118,7 +118,7 @@ test("Postcards: write from a group, the other person receives it, turns it over
   await N.waitForURL(/\/signin/);
 });
 
-// A one-side card: no flip, 160 characters, a taped print in the size you pick. Ravi reads it as one picture and finds it on his shelf.
+// A one-side card: no flip, 250 characters, a taped print in the size you pick. Ravi reads it as one picture and finds it on his shelf.
 test("Postcards: a one-side card is written, sent, read and shelved", async ({ browser }) => {
   test.setTimeout(150_000);
   const asha = await signUp("Asha", testEmail("pc1-asha"));
@@ -138,19 +138,16 @@ test("Postcards: a one-side card is written, sent, read and shelved", async ({ b
   await expect(A.getByRole("tab", { name: "Note" })).toHaveCount(0);
   await expect(A.locator("[data-composer] [data-postcard-oneside]")).toBeVisible();
 
-  // 161 characters: the count says so, and Next stays on the card and says why.
+  // The box takes 250 characters and stops there.
   await A.locator('[data-tool="message"]').click();
   const box = A.getByRole("textbox", { name: "Your message" });
-  await box.fill("a".repeat(161));
-  await expect(A.getByText("161 / 160")).toBeVisible();
-  await expect(A.locator("[data-message-over]")).toBeVisible();
-  await A.locator("[data-next]").click();
-  await expect(A.getByRole("tab", { name: "Card" })).toHaveAttribute("aria-selected", "true");
-  await expect(A.getByRole("status").filter({ hasText: "holds up to 160 characters" })).toBeVisible();
+  await box.fill("a".repeat(251));
+  await expect(A.getByText("250 / 250")).toBeVisible();
+  await expect(A.locator("[data-message-over]")).toHaveCount(0);
 
   const note = "Remember the bus that never came? Best wrong turn ever.".padEnd(60, "!");
   await box.fill(note);
-  await expect(A.getByText("60 / 160")).toBeVisible();
+  await expect(A.getByText("60 / 250")).toBeVisible();
   await A.locator('[data-tool="photo"]').click();
   await A.locator('[data-size-choice="medium"]').click();
   await expect(A.locator("[data-composer] [data-postcard-oneside]")).toHaveAttribute("data-photo-size", "medium");

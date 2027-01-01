@@ -14,7 +14,8 @@ import { headers } from "next/headers";
 import { visitorRegion } from "@/lib/region";
 import { isPrint, isSitePhoto, isStampId, rareFor, rareOpen, HANDS, LETTERINGS, paperOf, inkOf, toneOf } from "@/lib/postcards/catalog";
 import { canSendTo, postcardGroupTags } from "@/lib/postcards/people";
-import { fitOf, formatOf, oneSideTooLong, photoSizeOf } from "@/lib/postcards/format";
+import { fitOf, formatOf, oneSideTooLong, photoSizeOf, ONESIDE_MAX } from "@/lib/postcards/format";
+import { MESSAGE_MAX, messageTooLong } from "@/lib/postcards/fit";
 import { ownsPostcardPhoto } from "@/lib/postcards/uploads";
 import { myMomentForPostcard } from "@/lib/moments-db";
 import { deliverNotes } from "@/lib/account-notes";
@@ -47,12 +48,13 @@ async function sendPostcard(f: FormData): Promise<{ error?: string }> {
   if (!to.size) await fail("Pick who it’s for.");
   const message = field(f, "message", 600).trim();
   if (!message) await fail("Write a few words on the back.");
-  // The shape of the card. Anything unknown is the original (classic, full, small). A one-side card holds up to 160 characters:
+  // A postcard holds up to 250 characters, and the shape of the card (anything unknown is the original: classic, full, small):
   // checked here, before any photo is stored, and never cut silently.
+  if (messageTooLong(message)) await fail(`A postcard holds up to ${MESSAGE_MAX} characters. Take a few out.`);
   const format = formatOf(f.get("format"));
   const fit = fitOf(f.get("fit"));
   const photoSize = photoSizeOf(f.get("photoSize"));
-  if (format === "oneside" && oneSideTooLong(message)) await fail("A one-side card holds up to 160 characters. Take a few out.");
+  if (format === "oneside" && oneSideTooLong(message)) await fail(`A one-side card holds up to ${ONESIDE_MAX} characters. Take a few out.`);
 
   // The front: a print, one of Loopin's place photos, or your own photo.
   let front = field(f, "front", 120);

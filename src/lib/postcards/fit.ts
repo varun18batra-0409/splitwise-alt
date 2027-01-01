@@ -9,7 +9,14 @@ const FONT = 0.041;
 const LEADING = 1.28;
 const GAP = 0.4; // in lines of text, before the sign-off
 
-export const MESSAGE_MAX = 500;
+// A postcard holds up to 250 characters, on either kind of card (founder, 1 Jan 2027). Long notes are written
+// smaller so they always fit: see messageFit and oneSideFont.
+export const MESSAGE_MAX = 250;
+export const messageTooLong = (message: string) => message.length > MESSAGE_MAX;
+
+// The back of a classic card writes smaller for a long note: 2% at a time, down to 60% of the size.
+const CLASSIC_STEP = 0.02;
+const CLASSIC_STEPS = 20;
 
 // Width of a piece of text in "em" (1 = the font size). The default is a rough average for handwriting fonts;
 // the composer passes a real measure from the font in use.
@@ -33,17 +40,23 @@ export function wrapLines(text: string, maxEm: number, measure: MeasureEm = roug
   return out;
 }
 
-export function maxMessageLines(handSize: number): number {
-  const fs = FONT * handSize;
+export function maxMessageLines(handSize: number, scale = 1): number {
+  const fs = FONT * handSize * scale;
   return Math.max(1, Math.floor((BOX_H / fs - GAP) / LEADING - 1));
 }
 
-// over is how many lines too many (0 when it fits).
-export function messageFit(message: string, handSize: number, measure: MeasureEm = roughMeasure): { lines: number; max: number; over: number } {
-  const fs = FONT * handSize;
-  const lines = message.trim() ? wrapLines(message, BOX_W / fs, measure).length : 0;
-  const max = maxMessageLines(handSize);
-  return { lines, max, over: Math.max(0, lines - max) };
+// How big the writing is on the back (scale 1 = the hand's own size), and whether the note still doesn't fit at the
+// smallest size: over is how many lines too many then (0 when it fits).
+export function messageFit(message: string, handSize: number, measure: MeasureEm = roughMeasure): { lines: number; max: number; over: number; scale: number } {
+  const text = message.trim() ? message : "";
+  let scale = 1;
+  for (let k = 0; k <= CLASSIC_STEPS; k++) {
+    scale = 1 - CLASSIC_STEP * k;
+    const lines = text ? wrapLines(text, BOX_W / (FONT * handSize * scale), measure).length : 0;
+    const max = maxMessageLines(handSize, scale);
+    if (lines <= max || k === CLASSIC_STEPS) return { lines, max, over: Math.max(0, lines - max), scale };
+  }
+  return { lines: 0, max: maxMessageLines(handSize), over: 0, scale: 1 };
 }
 
 export function overText(over: number): string {
@@ -60,9 +73,9 @@ export function withOpener(message: string, opener: string): string {
 // The note on a one-side card gets smaller until it fits its box (never silently cut). f is in card widths.
 // Box width = note.w (card widths); height = (note.bottom - note.top) of the card's height, and the card is 2/3 as tall as wide.
 // Lines are 1.12 × the font tall. The writing starts at `base` (for a hand of size 1.12, scaled by handSize / 1.12) and steps
-// down 2% at a time, 20 times; if even that is too big the answer is 60% of base and over = true.
+// down 2% at a time, 30 times (so 250 characters fit in every hand); if even that is too big the answer is 40% of base and over = true.
 const ONESIDE_STEP = 0.02;
-const ONESIDE_STEPS = 20;
+const ONESIDE_STEPS = 30;
 const ONESIDE_LINE = 1.12;
 export function oneSideFont(message: string, handSize: number, size: PhotoSize, measure: MeasureEm = roughMeasure): { f: number; over: boolean } {
   const g = ONESIDE[size];
@@ -73,5 +86,5 @@ export function oneSideFont(message: string, handSize: number, size: PhotoSize, 
     const lines = wrapLines(message, g.note.w / f, measure).length;
     if (lines * ONESIDE_LINE * f <= boxH) return { f, over: false };
   }
-  return { f: base * 0.6, over: true };
+  return { f: base * (1 - ONESIDE_STEP * ONESIDE_STEPS), over: true };
 }

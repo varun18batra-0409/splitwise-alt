@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The postcard editor's server rules, through the REAL send action and a stand-in for Vercel Blob (an in-memory shelf of files):
-//   - the shape of the card (format, fit, photo size): unknown values are the original, and one side holds 160 characters
+//   - the shape of the card (format, fit, photo size): unknown values are the original, and a card holds 250 characters
 //   - reusing a photo: only the person who uploaded it
 //   - "Your uploads": only your own, newest first, 8
 //   - "My moments": only your own moments from groups you are still in, copied onto the card at send time
@@ -197,23 +197,26 @@ describe("the shape of the card: format, fit and photo size", () => {
     expect(real.cards[0]).toMatchObject({ format: "classic", fit: "taped", photoSize: "large" });
   });
 
-  it("one side holds 160 characters: 161 is refused before anything is stored; 160 (even with spaces round it) and a classic 300 are saved", async () => {
+  it("a card holds 250 characters: 251 is refused before anything is stored, on either kind; 250 (even with spaces round it) is saved", async () => {
     await trip("limit", [{ who: P.ann, name: "Ann" }, { who: P.bea, name: "Bea" }]);
     const before = await counts();
-    const long = await sendOwn(P.ann, [P.bea], 11, { format: "oneside", message: "a".repeat(161) });
+    const long = await sendOwn(P.ann, [P.bea], 11, { format: "oneside", message: "a".repeat(251) });
     expect(long.refused).toBe(true);
-    expect(long.error).toContain("A one-side card holds up to 160 characters");
+    expect(long.error).toContain("holds up to 250 characters");
+    const longClassic = await sendOwn(P.ann, [P.bea], 13, { message: "c".repeat(251) });
+    expect(longClassic.refused).toBe(true);
+    expect(longClassic.error).toContain("A postcard holds up to 250 characters");
     expect(await counts()).toEqual(before); // no postcard, no photo row, no file uploaded
 
-    const exact = await sendOwn(P.ann, [P.bea], 12, { format: "oneside", message: "a".repeat(160) });
+    const exact = await sendOwn(P.ann, [P.bea], 12, { format: "oneside", message: "a".repeat(250) });
     expect(exact.sent, exact.went).toBe(true);
-    expect(exact.cards[0].message.length).toBe(160);
-    const padded = await send(P.ann, [P.bea], { format: "oneside", message: `   ${"b".repeat(160)}   ` });
+    expect(exact.cards[0].message.length).toBe(250);
+    const padded = await send(P.ann, [P.bea], { format: "oneside", message: `   ${"b".repeat(250)}   ` });
     expect(padded.sent, padded.went).toBe(true);
-    expect(padded.cards[0].message).toBe("b".repeat(160)); // trimmed first, never cut
-    const classic = await send(P.ann, [P.bea], { message: "c".repeat(300) });
+    expect(padded.cards[0].message).toBe("b".repeat(250)); // trimmed first, never cut
+    const classic = await send(P.ann, [P.bea], { message: "c".repeat(250) });
     expect(classic.sent, classic.went).toBe(true);
-    expect(classic.cards[0].message.length).toBe(300);
+    expect(classic.cards[0].message.length).toBe(250);
   });
 
   it("a one-side card keeps no words on the front and no address", async () => {

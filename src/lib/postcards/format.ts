@@ -13,9 +13,9 @@ export const formatOf = (v: unknown): Format => (FORMATS as readonly string[]).i
 export const fitOf = (v: unknown): Fit => (FITS as readonly string[]).includes(String(v)) ? (v as Fit) : "full";
 export const photoSizeOf = (v: unknown): PhotoSize => (PHOTO_SIZES as readonly string[]).includes(String(v)) ? (v as PhotoSize) : "small";
 
-// One side holds less words than the back of a classic card. The same function runs on the phone and on the server;
-// length is JavaScript's .length (an emoji counts as 2) in both places.
-export const ONESIDE_MAX = 160;
+// One side holds 250 characters, the same as a classic card (founder, 1 Jan 2027; it was 160). The same function runs
+// on the phone and on the server; length is JavaScript's .length (an emoji counts as 2) in both places.
+export const ONESIDE_MAX = 250;
 export const oneSideTooLong = (message: string) => message.length > ONESIDE_MAX;
 
 // Where things sit on a one-side card, as shares of the card's width (W) and height (H). The card is 3:2.

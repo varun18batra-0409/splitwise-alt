@@ -38,13 +38,18 @@ describe("postcard format, fit and photo size", () => {
   });
 });
 
-describe("one side: 160 characters", () => {
-  it("160 is fine, 161 is too long (counting JavaScript length, the same on the phone and the server)", () => {
-    expect(ONESIDE_MAX).toBe(160);
-    expect(oneSideTooLong("a".repeat(160))).toBe(false);
-    expect(oneSideTooLong("a".repeat(161))).toBe(true);
-    expect(oneSideTooLong("😀".repeat(80))).toBe(false); // 80 emoji = 160
-    expect(oneSideTooLong("😀".repeat(81))).toBe(true); // 162
+describe("one side: 250 characters (was 160 until 1 Jan 2027)", () => {
+  it("250 is fine, 251 is too long (counting JavaScript length, the same on the phone and the server)", () => {
+    expect(ONESIDE_MAX).toBe(250);
+    expect(oneSideTooLong("a".repeat(250))).toBe(false);
+    expect(oneSideTooLong("a".repeat(251))).toBe(true);
+    expect(oneSideTooLong("😀".repeat(125))).toBe(false); // 125 emoji = 250
+    expect(oneSideTooLong("😀".repeat(126))).toBe(true); // 252
+  });
+  it("a real 250-character note fits every photo size in every hand", () => {
+    const note = "Koh Samui was everything we hoped for. Long lazy mornings, mango sticky rice at the night market, the ferry ride at sunset and that tiny beach bar. Thank you for planning it all and for the laughs. Cannot wait for the next one, same crew! Love always.".slice(0, 250);
+    for (const hand of [0.78, 0.82, 0.9, 0.92, 1, 1.05, 1.12, 1.25])
+      for (const size of ["small", "medium", "large"] as const) expect(oneSideFont(note, hand, size, roughMeasure).over, `${hand} ${size}`).toBe(false);
   });
 });
 
@@ -73,10 +78,10 @@ describe("one side: the note shrinks to fit (worked by hand)", () => {
   it("a short message keeps the full size", () => {
     expect(oneSideFont("Hi", 1.12, "small", roughMeasure).f).toBeCloseTo(0.0657, 6);
   });
-  it("a message that can't fit even after 20 steps is shown at 60% and marked over", () => {
+  it("a message that can't fit even after 30 steps is shown at 40% and marked over", () => {
     const r = oneSideFont("word ".repeat(400).trim(), 1.12, "large", roughMeasure);
     expect(r.over).toBe(true);
-    expect(r.f).toBeCloseTo(ONESIDE.large.font * 0.6, 8);
+    expect(r.f).toBeCloseTo(ONESIDE.large.font * 0.4, 8);
   });
 });
 

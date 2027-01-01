@@ -4,7 +4,7 @@ import { lookCss, touchesOn, waxSeal, wordsAtOf, wordsSizeOf } from "@/lib/postc
 import { handOf, inkColor, paperTones, letteringOf, toneOf, postmarkSvg, printSvg, stampSvg, yearOfPostDate, WAVES_SVG } from "@/lib/postcards/catalog";
 import { PRINT_PAD, PRINT_PAD_BOTTOM, SCRIM_ALPHA, SCRIM_HEIGHT, bandCqw, bandSide, marginInk, printBox, scrimTop, scrimWanted, titleSizeCqw, wordsOnMargin } from "@/lib/postcards/lettering";
 import { ONESIDE, ONESIDE_SIGN, ONESIDE_STAMP, ONESIDE_WAVES, fitOf, photoSizeOf } from "@/lib/postcards/format";
-import { oneSideFont } from "@/lib/postcards/fit";
+import { messageFit, oneSideFont } from "@/lib/postcards/fit";
 import type { BackProps, FrontProps } from "./Card";
 import type { OneSideProps } from "./OneSide";
 
@@ -276,7 +276,7 @@ export async function drawBack(p: BackProps): Promise<Blob> {
   ctx.restore();
   // The message and the address, in handwriting.
   const hand = handOf(p.hand);
-  const fs = Math.round(w * 0.041 * hand.size);
+  const fs = Math.round(w * 0.041 * hand.size * messageFit(p.message, hand.size).scale);
   await document.fonts.load(`${fs}px "${hand.family}"`).catch(() => {});
   ctx.fillStyle = inkColor(p.ink ?? "navy");
   ctx.font = `${fs}px "${hand.family}", cursive`;

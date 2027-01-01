@@ -75,17 +75,24 @@ describe("postcard message fit (SEQ-UI-07)", () => {
     expect(maxMessageLines(1.12)).toBe(6);
     expect(maxMessageLines(1)).toBe(7);
   });
-  it("10 short lines at size 1 are 3 too many", () => {
-    const f = messageFit(Array(10).fill("hi").join("\n"), 1);
-    expect(f).toEqual({ lines: 10, max: 7, over: 3 });
+  it("10 short lines at size 1 write smaller (80%) and fit; 20 are still 6 too many at the smallest (60%)", () => {
+    // At scale s the lines that fit are floor((0.48667 / (0.041 s) - 0.4) / 1.28 - 1): s .82 -> 9, s .80 -> 10, s .60 -> 14.
+    expect(maxMessageLines(1, 0.82)).toBe(9);
+    expect(maxMessageLines(1, 0.8)).toBe(10);
+    expect(maxMessageLines(1, 0.6)).toBe(14);
+    expect(messageFit(Array(10).fill("hi").join("\n"), 1)).toEqual({ lines: 10, max: 10, over: 0, scale: 0.8 });
+    const f = messageFit(Array(20).fill("hi").join("\n"), 1);
+    expect(f.over).toBe(6);
+    expect(f.scale).toBeCloseTo(0.6, 10);
     expect(overText(3)).toBe("Too long for the card: trim about 3 lines.");
     expect(overText(1)).toBe("Too long for the card: trim about 1 line.");
   });
   it("a short note fits, and an empty one has no lines", () => {
-    expect(messageFit("See you at the beach!", 1).over).toBe(0);
+    expect(messageFit("See you at the beach!", 1)).toMatchObject({ over: 0, scale: 1 });
     expect(messageFit("   ", 1).lines).toBe(0);
   });
-  it("a starter phrase never pushes the message past 500 characters", () => {
+  it("a starter phrase never pushes the message past 250 characters", () => {
+    expect(MESSAGE_MAX).toBe(250);
     expect(withOpener("x".repeat(MESSAGE_MAX), "Dear friend, ")).toHaveLength(MESSAGE_MAX);
     expect(withOpener("", "Hello")).toBe("Hello");
     expect(withOpener("Bye", "Hello ")).toBe("Hello Bye");
@@ -296,5 +303,17 @@ describe("postcard opens line", () => {
   });
   it("an unknown zone falls back to UTC", () => {
     expect(opensLine(new Date("2026-12-31T18:30:00Z"), "Not/AZone")).toBe("Opens 31 December 2026 at 18:30 your time");
+  });
+});
+
+describe("a postcard holds 250 characters (1 Jan 2027)", () => {
+  const note = "Koh Samui was everything we hoped for. Long lazy mornings, mango sticky rice at the night market, the ferry ride at sunset and that tiny beach bar. Thank you for planning it all and for the laughs. Cannot wait for the next one, same crew! Love always.".slice(0, 250);
+  it("a real 250-character note fits the back of a classic card in every hand, written smaller", () => {
+    expect(note.length).toBe(250);
+    for (const size of [0.78, 0.82, 0.9, 0.92, 1, 1.05, 1.12, 1.25]) {
+      const f = messageFit(note, size);
+      expect(f.over, `hand ${size}`).toBe(0);
+      expect(f.scale).toBeGreaterThanOrEqual(0.6);
+    }
   });
 });
